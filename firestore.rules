@@ -1,0 +1,689 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =========================================================================
+    // GLOBAL SAFETY NET — DEFAULT DENY ALL
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: HARDENED GLOBAL PRIMITIVES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'radiologymgmt@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isProctorOrAdmin() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Proctor', 'Admin']
+      );
+    }
+
+    function isStringBetween(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (PHASE 4 — ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidUserAccount(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'portalRecordId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'clinicalRole', 'portalRecordId',
+          'cohort', 'assignedSiteCode', 'photoURL', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && isStringBetween(data.displayName, 1, 120)
+        && data.role in ['Student', 'Proctor', 'Admin']
+        && isOptionalString(data, 'clinicalRole', 64)
+        && isValidId(data.portalRecordId)
+        && data.portalRecordId.size() <= 64
+        && isOptionalString(data, 'cohort', 80)
+        && isOptionalString(data, 'assignedSiteCode', 32)
+        && isOptionalString(data, 'photoURL', 512)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'email', 'phone', 'address', 'nysDohLicense', 'arrtId', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerUid == userId
+        && isValidId(data.ownerUid)
+        && isStringBetween(data.email, 3, 160)
+        && isOptionalString(data, 'phone', 40)
+        && isOptionalString(data, 'address', 240)
+        && isOptionalString(data, 'nysDohLicense', 64)
+        && isOptionalString(data, 'arrtId', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data, userId) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidClinicalSite(data, siteId) {
+      return data.keys().hasAll([
+          'id', 'code', 'name', 'lat', 'lng', 'geofenceRadiusMeters',
+          'visibility', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'name', 'address', 'type', 'lat', 'lng',
+          'geofenceRadiusMeters', 'geofenceRadiusFeet', 'studentCapacity',
+          'tags', 'visibility', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id == siteId
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && isStringBetween(data.code, 1, 32)
+        && isStringBetween(data.name, 1, 140)
+        && isOptionalString(data, 'address', 240)
+        && isOptionalString(data, 'type', 80)
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.geofenceRadiusMeters is number && data.geofenceRadiusMeters >= 10 && data.geofenceRadiusMeters <= 5000
+        && (!('geofenceRadiusFeet' in data) || (data.geofenceRadiusFeet is number && data.geofenceRadiusFeet >= 30 && data.geofenceRadiusFeet <= 16500))
+        && (!('studentCapacity' in data) || (data.studentCapacity is number && data.studentCapacity >= 0 && data.studentCapacity <= 100))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || data.tags[0] is string)))
+        && data.visibility == 'program'
+        && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompetencyLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'studentId', 'studentName', 'siteId', 'siteName',
+          'procedureName', 'region', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'studentId', 'studentName', 'siteId', 'siteName',
+          'procedureName', 'region', 'status', 'proctorNotes', 'adminNote',
+          'attachmentUrl', 'attachmentFileName', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.id == logId
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && isValidId(data.ownerUid)
+        && isStringBetween(data.studentId, 1, 64)
+        && isStringBetween(data.studentName, 1, 120)
+        && isStringBetween(data.siteId, 1, 64)
+        && isStringBetween(data.siteName, 1, 140)
+        && isStringBetween(data.procedureName, 1, 160)
+        && isStringBetween(data.region, 1, 64)
+        && data.status in ['Pending Proctor', 'Verified', 'Rejected']
+        && isOptionalString(data, 'proctorNotes', 1000)
+        && isOptionalString(data, 'adminNote', 1000)
+        && isOptionalString(data, 'attachmentUrl', 1024)
+        && isOptionalString(data, 'attachmentFileName', 180)
+        && (!('payload' in data) || data.payload is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClinicalDocument(data, docId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'title', 'category', 'audience', 'fileName',
+          'mimeType', 'fileSizeBytes', 'visibility', 'uploadedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'title', 'category', 'audience', 'siteId', 'fileName',
+          'mimeType', 'fileSizeBytes', 'storagePath', 'downloadUrl', 'visibility',
+          'uploadedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && isValidId(data.ownerUid)
+        && isStringBetween(data.title, 1, 180)
+        && isStringBetween(data.category, 1, 80)
+        && isStringBetween(data.audience, 1, 80)
+        && isOptionalString(data, 'siteId', 64)
+        && isStringBetween(data.fileName, 1, 180)
+        && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'text/plain']
+        && data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 26214400
+        && isOptionalString(data, 'storagePath', 360)
+        && isOptionalString(data, 'downloadUrl', 1024)
+        && data.visibility in ['program', 'private']
+        && isStringBetween(data.uploadedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, notificationId) {
+      return data.keys().hasAll([
+          'id', 'senderUid', 'senderRole', 'senderName', 'recipientScope',
+          'recipientRole', 'recipientLabel', 'type', 'title', 'detail',
+          'sentAt', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'senderUid', 'senderRole', 'senderName', 'recipientScope',
+          'recipientRole', 'recipientLabel', 'siteCode', 'type', 'title', 'detail',
+          'sentAt', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.id == notificationId
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && isValidId(data.senderUid)
+        && data.senderRole in ['Proctor', 'Admin']
+        && isStringBetween(data.senderName, 1, 120)
+        && data.recipientScope in ['individual', 'all', 'site', 'cohort', 'multi']
+        && data.recipientRole in ['Student', 'Proctor', 'Admin', 'All']
+        && isStringBetween(data.recipientLabel, 1, 160)
+        && isOptionalString(data, 'siteCode', 32)
+        && data.type in ['absence', 'shortfall', 'ratio', 'survey', 'message', 'alert']
+        && isStringBetween(data.title, 1, 180)
+        && isStringBetween(data.detail, 1, 2000)
+        && isStringBetween(data.sentAt, 1, 64)
+        && data.visibility in ['program', 'direct']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationReply(data, notificationId, replyId) {
+      return data.keys().hasAll([
+          'id', 'notificationId', 'senderUid', 'senderRole', 'senderName',
+          'body', 'sentAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'notificationId', 'senderUid', 'senderRole', 'senderName',
+          'body', 'sentAt', 'createdAt'
+        ])
+        && data.id == replyId
+        && isValidId(data.id)
+        && data.notificationId == notificationId
+        && isValidId(data.notificationId)
+        && isValidId(data.senderUid)
+        && data.senderRole in ['Student', 'Proctor', 'Admin']
+        && isStringBetween(data.senderName, 1, 120)
+        && isStringBetween(data.body, 1, 1500)
+        && isStringBetween(data.sentAt, 1, 64)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditEvent(data, eventId) {
+      return data.keys().hasAll([
+          'id', 'actorUid', 'actorName', 'actorRole', 'action',
+          'target', 'details', 'timestampLabel', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'actorUid', 'actorName', 'actorRole', 'action',
+          'target', 'details', 'timestampLabel', 'createdAt'
+        ])
+        && data.id == eventId
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && isValidId(data.actorUid)
+        && isStringBetween(data.actorName, 1, 120)
+        && data.actorRole in ['Student', 'Proctor', 'Admin']
+        && isStringBetween(data.action, 1, 80)
+        && isStringBetween(data.target, 1, 200)
+        && isStringBetween(data.details, 1, 1500)
+        && isStringBetween(data.timestampLabel, 1, 64)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkspaceRoot(data, workspaceId) {
+      return data.keys().hasAll(['ownerUid', 'activeRoleView', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'activeRoleView', 'createdAt', 'updatedAt'])
+        && data.ownerUid == workspaceId
+        && isValidId(data.ownerUid)
+        && data.activeRoleView in ['Student', 'Proctor', 'Admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceModule(data, workspaceId, moduleKey) {
+      return data.keys().hasAll(['ownerUid', 'moduleKey', 'data', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'moduleKey', 'data', 'createdAt', 'updatedAt'])
+        && data.ownerUid == workspaceId
+        && isValidId(data.ownerUid)
+        && data.moduleKey == moduleKey
+        && data.moduleKey in ['roster', 'schedules', 'attendance', 'assessments', 'compliance', 'config', 'notifications']
+        && data.data is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION 1: /users/{userId} & ISOLATED PII /users/{userId}/private/{docId}
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().role == 'Student')
+        );
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().uid == existing().uid
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'cohort', 'assignedSiteCode', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && isAdmin();
+
+      // PILLAR 6: STRICT PII ISOLATION SUBCOLLECTION
+      match /private/{docId} {
+        allow get: if isVerified() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin());
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'address', 'nysDohLicense', 'arrtId', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    // =========================================================================
+    // COLLECTION 2: /admins/{userId}
+    // =========================================================================
+    match /admins/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminGrant(incoming(), userId)
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // =========================================================================
+    // COLLECTION 3: /clinicalSites/{siteId}
+    // =========================================================================
+    match /clinicalSites/{siteId} {
+      allow get: if isVerified() && isValidId(siteId) && (existing().visibility == 'program' || isAdmin());
+      allow list: if isVerified() && (resource.data.visibility == 'program' || isAdmin());
+
+      allow create: if isAdmin()
+        && isValidId(siteId)
+        && isValidClinicalSite(incoming(), siteId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(siteId)
+        && isValidClinicalSite(incoming(), siteId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(siteId);
+    }
+
+    // =========================================================================
+    // COLLECTION 4: /competencyLogs/{logId} (ACTION-BASED + TERMINAL LOCK)
+    // =========================================================================
+    match /competencyLogs/{logId} {
+      allow get: if isVerified() && isValidId(logId) && (
+        existing().ownerUid == request.auth.uid || isProctorOrAdmin()
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerUid == request.auth.uid || isProctorOrAdmin()
+      );
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidCompetencyLog(incoming(), logId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().ownerUid == request.auth.uid &&
+            incoming().status == 'Pending Proctor'
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(logId)
+        && isValidCompetencyLog(incoming(), logId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Program Admin override
+          isAdmin() ||
+          // Terminal State Lock: Non-admins cannot mutate Verified logs
+          (
+            existing().status != 'Verified' && (
+              // Action A: Student resubmitting a Rejected competency
+              (
+                existing().ownerUid == request.auth.uid &&
+                existing().status == 'Rejected' &&
+                incoming().status == 'Pending Proctor' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attachmentUrl', 'attachmentFileName', 'payload', 'updatedAt'])
+              ) ||
+              // Action B: Proctor verifying or rejecting a Pending Proctor competency
+              (
+                isProctorOrAdmin() &&
+                existing().status == 'Pending Proctor' &&
+                incoming().status in ['Verified', 'Rejected'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proctorNotes', 'payload', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // =========================================================================
+    // COLLECTION 5: /clinicalDocuments/{docId} (PDF & IMAGE STORAGE METADATA)
+    // =========================================================================
+    match /clinicalDocuments/{docId} {
+      allow get: if isVerified() && isValidId(docId) && (
+        existing().ownerUid == request.auth.uid ||
+        existing().visibility == 'program' ||
+        isAdmin()
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerUid == request.auth.uid ||
+        resource.data.visibility == 'program' ||
+        isAdmin()
+      );
+
+      allow create: if isVerified()
+        && isValidId(docId)
+        && isValidClinicalDocument(incoming(), docId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().visibility == 'private'
+        );
+
+      allow update: if isVerified()
+        && isValidId(docId)
+        && isValidClinicalDocument(incoming(), docId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().visibility == existing().visibility &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'audience', 'siteId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(docId) && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+    }
+
+    // =========================================================================
+    // COLLECTION 6: /notifications/{notificationId} & /replies/{replyId}
+    // =========================================================================
+    match /notifications/{notificationId} {
+      allow get: if isVerified() && isValidId(notificationId) && (
+        existing().senderUid == request.auth.uid ||
+        existing().visibility == 'program' ||
+        isAdmin()
+      );
+      allow list: if isVerified() && (
+        resource.data.senderUid == request.auth.uid ||
+        resource.data.visibility == 'program' ||
+        isAdmin()
+      );
+
+      // Students CANNOT create new notifications; Proctors strictly individual only; Admins any scope
+      allow create: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && incoming().senderUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isProctorOrAdmin() &&
+            incoming().senderRole == 'Proctor' &&
+            incoming().recipientScope == 'individual'
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming(), notificationId)
+        && incoming().id == existing().id
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isAdmin() && isValidId(notificationId);
+
+      // PILLAR 1 MASTER GATE: Replies require existing parent notification
+      match /replies/{replyId} {
+        allow get: if isVerified()
+          && isValidId(notificationId)
+          && isValidId(replyId)
+          && exists(/databases/$(database)/documents/notifications/$(notificationId))
+          && (
+            get(/databases/$(database)/documents/notifications/$(notificationId)).data.visibility == 'program' ||
+            get(/databases/$(database)/documents/notifications/$(notificationId)).data.senderUid == request.auth.uid ||
+            existing().senderUid == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow list: if isVerified()
+          && exists(/databases/$(database)/documents/notifications/$(notificationId))
+          && (
+            resource.data.notificationId == notificationId && (
+              get(/databases/$(database)/documents/notifications/$(notificationId)).data.visibility == 'program' ||
+              resource.data.senderUid == request.auth.uid ||
+              isAdmin()
+            )
+          );
+
+        allow create: if isVerified()
+          && isValidId(notificationId)
+          && isValidId(replyId)
+          && isValidNotificationReply(incoming(), notificationId, replyId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/notifications/$(notificationId))
+          && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/notifications/$(notificationId)).data.visibility == 'program' ||
+            get(/databases/$(database)/documents/notifications/$(notificationId)).data.senderUid == request.auth.uid
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // COLLECTION 7: /auditLogs/{eventId} (IMMUTABLE APPEND-ONLY)
+    // =========================================================================
+    match /auditLogs/{eventId} {
+      allow get: if isVerified() && isValidId(eventId) && (
+        existing().actorUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerified() && (
+        resource.data.actorUid == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerified()
+        && isValidId(eventId)
+        && isValidAuditEvent(incoming(), eventId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // COLLECTION 8: /workspaces/{workspaceId} & /modules/{moduleKey}
+    // =========================================================================
+    match /workspaces/{workspaceId} {
+      allow get: if isVerified() && isValidId(workspaceId) && (isOwner(workspaceId) || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(workspaceId)
+        && isValidWorkspaceRoot(incoming(), workspaceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isOwner(workspaceId) || isAdmin());
+
+      allow update: if isVerified()
+        && isValidId(workspaceId)
+        && isValidWorkspaceRoot(incoming(), workspaceId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(workspaceId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['activeRoleView', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(workspaceId);
+
+      // PILLAR 1 MASTER GATE: Module access derived from parent workspace ownerUid
+      match /modules/{moduleKey} {
+        allow get: if isVerified()
+          && isValidId(workspaceId)
+          && isValidId(moduleKey)
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && (
+            get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow list: if isVerified()
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && (
+            resource.data.ownerUid == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow create: if isVerified()
+          && isValidId(workspaceId)
+          && isValidId(moduleKey)
+          && isValidWorkspaceModule(incoming(), workspaceId, moduleKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && (
+            get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow update: if isVerified()
+          && isValidId(workspaceId)
+          && isValidId(moduleKey)
+          && isValidWorkspaceModule(incoming(), workspaceId, moduleKey)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().moduleKey == existing().moduleKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
+          && (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(workspaceId) && isValidId(moduleKey);
+      }
+    }
+  }
+}

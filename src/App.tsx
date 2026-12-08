@@ -1,0 +1,5780 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronRight,
+  Download,
+  LogOut,
+  Monitor,
+  Moon,
+  QrCode,
+  ShieldCheck,
+  Smartphone,
+  Stethoscope,
+  Sun,
+  UserCheck,
+} from 'lucide-react';
+import { AdHocSchedulePayload } from './components/AdminSchedulingToolsPanels';
+import { examMatchesRegionFilter } from './components/AnatomicalBodyMapFilter';
+import { AssignProctorModal } from './components/AssignProctorModal';
+import {
+  calculateProfessionalismGpa,
+  getGpaPerformanceTier,
+} from './components/LikertEvaluationRubric';
+import { AdminDesktopView } from './components/desktop/AdminDesktopView';
+import { ProctorDesktopView } from './components/desktop/ProctorDesktopView';
+import { StudentDesktopView } from './components/desktop/StudentDesktopView';
+import { AdminMobileView } from './components/mobile/AdminMobileView';
+import { ProctorMobileView } from './components/mobile/ProctorMobileView';
+import { StudentMobileView } from './components/mobile/StudentMobileView';
+import { SendNotificationPayload } from './components/PortalNotificationsPanel';
+import { QrFastPassModal } from './components/QrFastPassModal';
+import { RadManagementLogo } from './components/RadManagementLogo';
+import { StudentAbsenceModal } from './components/StudentAbsenceModal';
+import {
+  ALARA_LEVEL_1_THRESHOLD_MREM,
+  CLINICAL_SITES,
+  COVERING_TECHNOLOGISTS,
+  DEFAULT_LIKERT_SCORES,
+  DEFAULT_VIEW_ENTRIES,
+  DEMO_USERS,
+  INITIAL_ATTENDANCE_RECORDS,
+  INITIAL_AUDIT_LOG,
+  INITIAL_CERT_RECORDS,
+  INITIAL_CLINICAL_RULES,
+  INITIAL_COHORT_OUTCOMES,
+  INITIAL_CUSTOM_FORMS,
+  INITIAL_CUSTOM_FORM_SUBMISSIONS,
+  INITIAL_DIDACTIC_COURSES,
+  INITIAL_DISPATCHED_EMAILS,
+  INITIAL_DOSIMETRY_READINGS,
+  INITIAL_EMAIL_TEMPLATES,
+  INITIAL_INCIDENT_REPORTS,
+  INITIAL_LAB_CLEARED_REGIONS,
+  INITIAL_LOGS,
+  INITIAL_MAKEUP_SHIFT_REQUESTS,
+  INITIAL_ONBOARDING_CREDENTIALS,
+  INITIAL_PARTNER_JOBS,
+  INITIAL_PRACTICE_CASES,
+  INITIAL_PROCTOR_NOTIFICATIONS,
+  INITIAL_REMEDIATION_PLANS,
+  INITIAL_ROLE_PERMISSIONS,
+  INITIAL_ROTATION_ASSIGNMENTS,
+  INITIAL_SCHEDULED_EVAL_ALERTS,
+  INITIAL_SCHEDULE_EVENTS,
+  INITIAL_SHARED_DOCUMENTS,
+  INITIAL_SLOT_REQUEST_LINKS,
+  INITIAL_SLOT_RESPONSES,
+  INITIAL_STUDENT_ASSESSMENTS,
+  INITIAL_STUDENT_SELF_EVALUATIONS,
+  INITIAL_STUDENT_WISHLISTS,
+  INITIAL_SURVEY_ASSIGNMENTS,
+  LEAD_PROCTOR_FASTPASS_PIN,
+  PATIENT_CARE_CERTS,
+  PROCTORS_DIRECTORY,
+  RADIOLOGY_EXAMS,
+  STUDENTS_DIRECTORY,
+} from './data/clinicalData';
+import {
+  AuditEvent,
+  CertRecord,
+  ClinicalAppRule,
+  ClinicalIncidentReport,
+  ClinicalRoleCode,
+  ClinicalSite,
+  CohortOutcomeRecord,
+  CompetencyLog,
+  CustomClinicalForm,
+  CustomFormField,
+  CustomFormSubmission,
+  DemoUser,
+  DidacticCourseMapping,
+  DispatchedEmailRecord,
+  DosimetryReading,
+  EmailTemplateRule,
+  EndOfSiteSurveyAssignment,
+  FacilityTag,
+  GpsSimMode,
+  IncidentCategory,
+  LikertRubricScores,
+  MakeUpShiftRequest,
+  NotificationReply,
+  OnboardingCredential,
+  PartnerJobPosting,
+  PracticeCaseEntry,
+  PracticeCaseRole,
+  ProctorInAppNotification,
+  ProctorProfile,
+  RemediationPlan,
+  RepeatReasonCategory,
+  RoleKey,
+  RolePermissionConfig,
+  ScheduledEvaluationAlert,
+  ScheduleEvent,
+  SharedDocumentItem,
+  ShiftAttendanceRecord,
+  SiteHonorariumConfig,
+  SiteRotationAssignment,
+  SiteSlotRequestLink,
+  SiteSlotResponse,
+  StudentAssessment,
+  StudentProfile,
+  StudentSelfEvaluation,
+  StudentSiteWishlist,
+  ViewTechniqueRow,
+  Weekday,
+  WishlistSpecialtyFocus,
+} from './types';
+import {
+  calculateHaversineMeters,
+  calculateShiftDeficitHours,
+  computeClinicalHourBank,
+  evaluateAttendanceFlags,
+  feetToMeters,
+  formatDistanceLabel,
+  getCurrentHHMM,
+  getSimulatedCoordsForDistance,
+  getWeekdayFromDate,
+  isCleanOnTimeShiftForBatch,
+  metersToFeet,
+  resolveAddressToCoords,
+} from './utils/geofence';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  appendAuditEventToCloud,
+  ensureCloudUserAccount,
+  loadCloudClinicalDocuments,
+  loadWorkspaceModules,
+  saveWorkspaceModule,
+  syncCompetencyLogToCloud,
+  uploadClinicalDocumentToCloud,
+  WorkspaceModuleKey,
+} from './lib/clinicalPersistence';
+
+function useIsMobileViewport() {
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return isMobile;
+}
+
+export default function App() {
+  const isMobileViewport = useIsMobileViewport();
+  const [viewMode, setViewMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [mobileRoleSheetOpen, setMobileRoleSheetOpen] = useState(false);
+
+  // Theme State — Default is Dark Mode
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = window.localStorage.getItem('radteaching-theme');
+        if (saved === 'light' || saved === 'dark') return saved;
+      } catch {
+        // Ignore storage restrictions in sandboxed iframes
+      }
+    }
+    return 'dark';
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      window.localStorage.setItem('radteaching-theme', theme);
+    } catch {
+      // Ignore storage restrictions in sandboxed iframes
+    }
+  }, [theme]);
+
+  const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+
+  // Authentication & Navigation State
+  const [currentUser, setCurrentUser] = useState<DemoUser | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdminAccount, setIsAdminAccount] = useState(false);
+  const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
+  const existingModuleKeysRef = useRef<Set<WorkspaceModuleKey>>(new Set());
+  const lastSavedHashesRef = useRef<Record<string, string>>({});
+
+  const [loginRoleTab, setLoginRoleTab] = useState<RoleKey>('student');
+  const [emailInput, setEmailInput] = useState('maya.lin@radteaching.edu');
+  const [passwordInput, setPasswordInput] = useState('••••••••••••');
+  const [activeTab, setActiveTab] = useState('schedule');
+  const [adminSubTab, setAdminSubTab] = useState('schedule');
+  const [expandedSection, setExpandedSection] = useState<string | null>(null);
+
+  // Core Application State
+  const [students, setStudents] = useState<StudentProfile[]>(STUDENTS_DIRECTORY);
+  const [proctors, setProctors] = useState<ProctorProfile[]>(PROCTORS_DIRECTORY);
+  const [clinicalSites, setClinicalSites] = useState<ClinicalSite[]>(CLINICAL_SITES);
+  const [logs, setLogs] = useState<CompetencyLog[]>(INITIAL_LOGS);
+  const [certRecords, setCertRecords] = useState<CertRecord[]>(INITIAL_CERT_RECORDS);
+  const [assessments, setAssessments] = useState<StudentAssessment[]>(INITIAL_STUDENT_ASSESSMENTS);
+  const [auditLogs, setAuditLogs] = useState<AuditEvent[]>(INITIAL_AUDIT_LOG);
+  const [rotationAssignments, setRotationAssignments] = useState<SiteRotationAssignment[]>(
+    INITIAL_ROTATION_ASSIGNMENTS
+  );
+  const [attendanceRecords, setAttendanceRecords] = useState<ShiftAttendanceRecord[]>(
+    INITIAL_ATTENDANCE_RECORDS
+  );
+  const [practiceCases, setPracticeCases] = useState<PracticeCaseEntry[]>(INITIAL_PRACTICE_CASES);
+  const [dosimetryReadings, setDosimetryReadings] = useState<DosimetryReading[]>(
+    INITIAL_DOSIMETRY_READINGS
+  );
+  const [onboardingCredentials, setOnboardingCredentials] = useState<OnboardingCredential[]>(
+    INITIAL_ONBOARDING_CREDENTIALS
+  );
+  const [remediationPlans, setRemediationPlans] = useState<RemediationPlan[]>(
+    INITIAL_REMEDIATION_PLANS
+  );
+  const [labClearedRegions, setLabClearedRegions] = useState<Record<string, boolean>>(
+    INITIAL_LAB_CLEARED_REGIONS
+  );
+  const [studentLabOverrides, setStudentLabOverrides] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
+  const [makeUpRequests, setMakeUpRequests] = useState<MakeUpShiftRequest[]>(
+    INITIAL_MAKEUP_SHIFT_REQUESTS
+  );
+
+  // Streamlined Clinical Scheduling, Comms, Surveys, Alerts & Shared Docs State
+  const [scheduleEvents, setScheduleEvents] = useState<ScheduleEvent[]>(INITIAL_SCHEDULE_EVENTS);
+  const [scheduleSiteFilter, setScheduleSiteFilter] = useState<string>('ALL');
+  const [proctorInAppAlerts, setProctorInAppAlerts] = useState<ProctorInAppNotification[]>(
+    INITIAL_PROCTOR_NOTIFICATIONS
+  );
+  const [emailTemplates, setEmailTemplates] = useState<EmailTemplateRule[]>(INITIAL_EMAIL_TEMPLATES);
+  const [dispatchedEmails, setDispatchedEmails] = useState<DispatchedEmailRecord[]>(
+    INITIAL_DISPATCHED_EMAILS
+  );
+  const [surveyAssignments, setSurveyAssignments] = useState<EndOfSiteSurveyAssignment[]>(
+    INITIAL_SURVEY_ASSIGNMENTS
+  );
+  const [sharedDocuments, setSharedDocuments] = useState<SharedDocumentItem[]>(
+    INITIAL_SHARED_DOCUMENTS
+  );
+  const [scheduledEvalAlerts, setScheduledEvalAlerts] = useState<ScheduledEvaluationAlert[]>(
+    INITIAL_SCHEDULED_EVAL_ALERTS
+  );
+  const [clinicalRules, setClinicalRules] = useState<ClinicalAppRule[]>(INITIAL_CLINICAL_RULES);
+  const [rolePermissions, setRolePermissions] = useState<RolePermissionConfig[]>(
+    INITIAL_ROLE_PERMISSIONS
+  );
+
+  // Core Higher Ed & Exxat Clinical Management State
+  const [slotRequests, setSlotRequests] = useState<SiteSlotRequestLink[]>(
+    INITIAL_SLOT_REQUEST_LINKS
+  );
+  const [slotResponses, setSlotResponses] = useState<SiteSlotResponse[]>(INITIAL_SLOT_RESPONSES);
+  const [studentWishlists, setStudentWishlists] = useState<StudentSiteWishlist[]>(
+    INITIAL_STUDENT_WISHLISTS
+  );
+  const [incidentReports, setIncidentReports] = useState<ClinicalIncidentReport[]>(
+    INITIAL_INCIDENT_REPORTS
+  );
+  const [studentSelfEvaluations, setStudentSelfEvaluations] = useState<StudentSelfEvaluation[]>(
+    INITIAL_STUDENT_SELF_EVALUATIONS
+  );
+  const [didacticCourses, setDidacticCourses] = useState<DidacticCourseMapping[]>(
+    INITIAL_DIDACTIC_COURSES
+  );
+  const [customForms, setCustomForms] = useState<CustomClinicalForm[]>(INITIAL_CUSTOM_FORMS);
+  const [customFormSubmissions, setCustomFormSubmissions] = useState<CustomFormSubmission[]>(
+    INITIAL_CUSTOM_FORM_SUBMISSIONS
+  );
+  const [cohortOutcomes, setCohortOutcomes] = useState<CohortOutcomeRecord[]>(
+    INITIAL_COHORT_OUTCOMES
+  );
+  const [partnerJobs, setPartnerJobs] = useState<PartnerJobPosting[]>(INITIAL_PARTNER_JOBS);
+
+  const [absenceModalEvent, setAbsenceModalEvent] = useState<ScheduleEvent | null>(null);
+  const [assignProctorModalEvent, setAssignProctorModalEvent] = useState<ScheduleEvent | null>(null);
+
+  const [qrFastPassOpen, setQrFastPassOpen] = useState(false);
+  const [gpsSimMode, setGpsSimMode] = useState<GpsSimMode>('onsite');
+  const [toastMessage, setToastMessage] = useState<{ msg: string; type: string } | null>(null);
+
+  // Student Radiology Exam Search, Region Filter & Form State (with Per-View Technique & Case List toggle)
+  const [logMode, setLogMode] = useState<'competency' | 'quick_case'>('competency');
+  const [viewEntries, setViewEntries] = useState<ViewTechniqueRow[]>(DEFAULT_VIEW_ENTRIES);
+  const [quickCaseRole, setQuickCaseRole] = useState<PracticeCaseRole>(
+    'Performed Under Direct Supervision'
+  );
+  const [quickCaseTakeaways, setQuickCaseTakeaways] = useState('');
+  const [examSearchQuery, setExamSearchQuery] = useState('');
+  const [selectedRegionFilter, setSelectedRegionFilter] = useState('ALL');
+  const [selectedProcId, setSelectedProcId] = useState('IMG-06');
+  const [selectedSiteId, setSelectedSiteId] = useState('SITE-NYU');
+  const [datePerformed, setDatePerformed] = useState('2026-12-06');
+  const [patientRef, setPatientRef] = useState('PT-9540');
+  const [execMode, setExecMode] = useState('Live Patient');
+  const [viewsTaken, setViewsTaken] = useState('PA, PA Oblique (45° Lateral Rotation), Lateral');
+  const [kvp, setKvp] = useState('60');
+  const [mas, setMas] = useState('3.2');
+  const [sid, setSid] = useState('40"');
+  const [gridMode, setGridMode] = useState('Tabletop / Non-Grid');
+  const [studentNotes, setStudentNotes] = useState('');
+  const [repeatRequired, setRepeatRequired] = useState(false);
+  const [repeatReason, setRepeatReason] = useState<RepeatReasonCategory>('Positioning Error');
+  const [deIdCritiqueRef, setDeIdCritiqueRef] = useState('');
+  const [studentAttestChecked, setStudentAttestChecked] = useState(false);
+
+  // Student BLS/ACLS & Patient Care Cert Form State
+  const [selectedCertId, setSelectedCertId] = useState('CERT-02');
+  const [certCredentialNum, setCertCredentialNum] = useState('AHA-ACLS-773190');
+  const [certIssueDate, setCertIssueDate] = useState('2026-12-01');
+  const [certExpDate, setCertExpDate] = useState('2028-12-01');
+  const [certSiteId, setCertSiteId] = useState('SITE-NYU');
+
+  // Proctor Review State (Approve OR Reject & Send Back + Covering Tech + 5-Point Likert Rubric)
+  const [reviewingLog, setReviewingLog] = useState<CompetencyLog | null>(null);
+  const [proctorDecision, setProctorDecision] = useState('approve');
+  const [proctorRating, setProctorRating] = useState('4 - Independent & Consistent');
+  const [proctorNotes, setProctorNotes] = useState('');
+  const [proctorAttestChecked, setProctorAttestChecked] = useState(false);
+  const [coveringTechId, setCoveringTechId] = useState('');
+  const [evaluationWeek, setEvaluationWeek] = useState('Week 12 · Dec 2026');
+  const [likertScores, setLikertScores] = useState<LikertRubricScores>(DEFAULT_LIKERT_SCORES);
+
+  // Overall Assessment Form State (Proctor & Admin)
+  const [selectedAssessmentStudentId, setSelectedAssessmentStudentId] = useState('STU-2027-04');
+  const [overallRating, setOverallRating] = useState('Exceeds Expectations (4.5 / 5.0)');
+  const [overallSummary, setOverallSummary] = useState('');
+
+  // Proctor & Admin Filter & Note State
+  const [proctorStudentSearch, setProctorStudentSearch] = useState('');
+  const [adminSearch, setAdminSearch] = useState('');
+  const [adminSiteFilter, setAdminSiteFilter] = useState('ALL');
+  const [adminNoteDrafts, setAdminNoteDrafts] = useState<Record<string, string>>({});
+
+  const triggerToast = (msg: string, type = 'success') => {
+    setToastMessage({ msg, type });
+    setTimeout(() => setToastMessage(null), 4500);
+  };
+
+  const appendAudit = (
+    actor: string,
+    role: string,
+    action: string,
+    target: string,
+    details: string
+  ) => {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const now = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}:${pad(d.getSeconds())} EST`;
+    const createdEvent: AuditEvent = {
+      id: `AUD-${Date.now()}`,
+      timestamp: now,
+      actor,
+      role,
+      action,
+      target,
+      details,
+    };
+    setAuditLogs((prev) => [createdEvent, ...prev]);
+    if (firebaseUser?.emailVerified) {
+      void appendAuditEventToCloud(firebaseUser.uid, createdEvent).catch((err) => {
+        console.error('Audit Firestore sync error:', err);
+      });
+    }
+  };
+
+  // Firebase Auth Readiness Gate & Cloud Workspace Hydration
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      if (!user || !user.emailVerified) {
+        setFirebaseUser(null);
+        setIsAdminAccount(false);
+        setCloudHydrated(false);
+        existingModuleKeysRef.current = new Set();
+        lastSavedHashesRef.current = {};
+        setAuthReady(true);
+        return;
+      }
+
+      setFirebaseUser(user);
+      try {
+        const { profile, isAdminAccount: adminFlag } = await ensureCloudUserAccount(user);
+        if (!active) return;
+        setIsAdminAccount(adminFlag);
+
+        const { modules, existingKeys } = await loadWorkspaceModules(user.uid);
+        if (!active) return;
+        existingModuleKeysRef.current = existingKeys;
+
+        // Hydrate saved modules if present in Firestore
+        const roster = modules.roster as
+          | {
+              students?: StudentProfile[];
+              proctors?: ProctorProfile[];
+              clinicalSites?: ClinicalSite[];
+            }
+          | undefined;
+        if (roster?.students) setStudents(roster.students);
+        if (roster?.proctors) setProctors(roster.proctors);
+        if (roster?.clinicalSites) setClinicalSites(roster.clinicalSites);
+
+        const schedulesMod = modules.schedules as
+          | {
+              scheduleEvents?: ScheduleEvent[];
+              rotationAssignments?: SiteRotationAssignment[];
+              slotRequests?: SiteSlotRequestLink[];
+              slotResponses?: SiteSlotResponse[];
+              studentWishlists?: StudentSiteWishlist[];
+            }
+          | undefined;
+        if (schedulesMod?.scheduleEvents) setScheduleEvents(schedulesMod.scheduleEvents);
+        if (schedulesMod?.rotationAssignments) {
+          setRotationAssignments(schedulesMod.rotationAssignments);
+        }
+        if (schedulesMod?.slotRequests) setSlotRequests(schedulesMod.slotRequests);
+        if (schedulesMod?.slotResponses) setSlotResponses(schedulesMod.slotResponses);
+        if (schedulesMod?.studentWishlists) setStudentWishlists(schedulesMod.studentWishlists);
+
+        const attendanceMod = modules.attendance as
+          | {
+              attendanceRecords?: ShiftAttendanceRecord[];
+              makeUpRequests?: MakeUpShiftRequest[];
+            }
+          | undefined;
+        if (attendanceMod?.attendanceRecords) {
+          setAttendanceRecords(attendanceMod.attendanceRecords);
+        }
+        if (attendanceMod?.makeUpRequests) setMakeUpRequests(attendanceMod.makeUpRequests);
+
+        const assessmentsMod = modules.assessments as
+          | {
+              logs?: CompetencyLog[];
+              certRecords?: CertRecord[];
+              assessments?: StudentAssessment[];
+              practiceCases?: PracticeCaseEntry[];
+              studentSelfEvaluations?: StudentSelfEvaluation[];
+            }
+          | undefined;
+        if (assessmentsMod?.logs) setLogs(assessmentsMod.logs);
+        if (assessmentsMod?.certRecords) setCertRecords(assessmentsMod.certRecords);
+        if (assessmentsMod?.assessments) setAssessments(assessmentsMod.assessments);
+        if (assessmentsMod?.practiceCases) setPracticeCases(assessmentsMod.practiceCases);
+        if (assessmentsMod?.studentSelfEvaluations) {
+          setStudentSelfEvaluations(assessmentsMod.studentSelfEvaluations);
+        }
+
+        const complianceMod = modules.compliance as
+          | {
+              dosimetryReadings?: DosimetryReading[];
+              onboardingCredentials?: OnboardingCredential[];
+              remediationPlans?: RemediationPlan[];
+              labClearedRegions?: Record<string, boolean>;
+              studentLabOverrides?: Record<string, Record<string, boolean>>;
+              incidentReports?: ClinicalIncidentReport[];
+              didacticCourses?: DidacticCourseMapping[];
+              surveyAssignments?: EndOfSiteSurveyAssignment[];
+            }
+          | undefined;
+        if (complianceMod?.dosimetryReadings) {
+          setDosimetryReadings(complianceMod.dosimetryReadings);
+        }
+        if (complianceMod?.onboardingCredentials) {
+          setOnboardingCredentials(complianceMod.onboardingCredentials);
+        }
+        if (complianceMod?.remediationPlans) {
+          setRemediationPlans(complianceMod.remediationPlans);
+        }
+        if (complianceMod?.labClearedRegions) {
+          setLabClearedRegions(complianceMod.labClearedRegions);
+        }
+        if (complianceMod?.studentLabOverrides) {
+          setStudentLabOverrides(complianceMod.studentLabOverrides);
+        }
+        if (complianceMod?.incidentReports) setIncidentReports(complianceMod.incidentReports);
+        if (complianceMod?.didacticCourses) setDidacticCourses(complianceMod.didacticCourses);
+        if (complianceMod?.surveyAssignments) {
+          setSurveyAssignments(complianceMod.surveyAssignments);
+        }
+
+        const configMod = modules.config as
+          | {
+              emailTemplates?: EmailTemplateRule[];
+              dispatchedEmails?: DispatchedEmailRecord[];
+              sharedDocuments?: SharedDocumentItem[];
+              scheduledEvalAlerts?: ScheduledEvaluationAlert[];
+              clinicalRules?: ClinicalAppRule[];
+              rolePermissions?: RolePermissionConfig[];
+              customForms?: CustomClinicalForm[];
+              customFormSubmissions?: CustomFormSubmission[];
+              cohortOutcomes?: CohortOutcomeRecord[];
+              partnerJobs?: PartnerJobPosting[];
+            }
+          | undefined;
+        if (configMod?.emailTemplates) setEmailTemplates(configMod.emailTemplates);
+        if (configMod?.dispatchedEmails) setDispatchedEmails(configMod.dispatchedEmails);
+        if (configMod?.sharedDocuments) setSharedDocuments(configMod.sharedDocuments);
+        if (configMod?.scheduledEvalAlerts) {
+          setScheduledEvalAlerts(configMod.scheduledEvalAlerts);
+        }
+        if (configMod?.clinicalRules) setClinicalRules(configMod.clinicalRules);
+        if (configMod?.rolePermissions) setRolePermissions(configMod.rolePermissions);
+        if (configMod?.customForms) setCustomForms(configMod.customForms);
+        if (configMod?.customFormSubmissions) {
+          setCustomFormSubmissions(configMod.customFormSubmissions);
+        }
+        if (configMod?.cohortOutcomes) setCohortOutcomes(configMod.cohortOutcomes);
+        if (configMod?.partnerJobs) setPartnerJobs(configMod.partnerJobs);
+
+        const notifMod = modules.notifications as
+          | {
+              proctorInAppAlerts?: ProctorInAppNotification[];
+              auditLogs?: AuditEvent[];
+            }
+          | undefined;
+        if (notifMod?.proctorInAppAlerts) setProctorInAppAlerts(notifMod.proctorInAppAlerts);
+        if (notifMod?.auditLogs) setAuditLogs(notifMod.auditLogs);
+
+        // Merge Cloud Storage uploaded PDFs/images from Firestore /clinicalDocuments
+        try {
+          const cloudDocs = await loadCloudClinicalDocuments(user.uid);
+          if (active && cloudDocs.length > 0) {
+            setSharedDocuments((prev) => {
+              const map = new Map<string, SharedDocumentItem>();
+              cloudDocs.forEach((d) => map.set(d.id, d));
+              prev.forEach((d) => {
+                if (!map.has(d.id)) map.set(d.id, d);
+              });
+              return Array.from(map.values());
+            });
+          }
+        } catch (docErr) {
+          console.error('Failed to load cloud clinical documents:', docErr);
+        }
+
+        // Record hydrated hashes so we skip redundant initial writes
+        Object.entries(modules).forEach(([k, val]) => {
+          if (val) lastSavedHashesRef.current[k] = JSON.stringify(val);
+        });
+
+        const baseDemoRoleKey: RoleKey =
+          profile.role === 'Admin'
+            ? 'admin'
+            : profile.role === 'Proctor'
+            ? 'proctor'
+            : 'student';
+        const baseTemplate = DEMO_USERS[baseDemoRoleKey];
+        setCurrentUser({
+          ...baseTemplate,
+          name: profile.displayName || user.displayName || baseTemplate.name,
+          shortName: (profile.displayName || user.displayName || baseTemplate.name).split(' ')[0],
+          email: user.email || baseTemplate.email,
+          role: profile.role,
+        });
+        setActiveTab(getDefaultTabForRole(profile.role));
+        setCloudHydrated(true);
+      } catch (err) {
+        console.error('Firebase hydration error:', err);
+        triggerToast('Signed in, but could not sync cloud workspace. Please refresh.', 'error');
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Debounced Firestore Persistence (only writes modules whose content changed, >= 1.5s debounce)
+  useEffect(() => {
+    if (!authReady || !firebaseUser?.emailVerified || !cloudHydrated) return;
+
+    const uid = firebaseUser.uid;
+    const snapshots: Record<WorkspaceModuleKey, Record<string, unknown>> = {
+      roster: { students, proctors, clinicalSites },
+      schedules: {
+        scheduleEvents,
+        rotationAssignments,
+        slotRequests,
+        slotResponses,
+        studentWishlists,
+      },
+      attendance: { attendanceRecords, makeUpRequests },
+      assessments: { logs, certRecords, assessments, practiceCases, studentSelfEvaluations },
+      compliance: {
+        dosimetryReadings,
+        onboardingCredentials,
+        remediationPlans,
+        labClearedRegions,
+        studentLabOverrides,
+        incidentReports,
+        didacticCourses,
+        surveyAssignments,
+      },
+      config: {
+        emailTemplates,
+        dispatchedEmails,
+        sharedDocuments,
+        scheduledEvalAlerts,
+        clinicalRules,
+        rolePermissions,
+        customForms,
+        customFormSubmissions,
+        cohortOutcomes,
+        partnerJobs,
+      },
+      notifications: { proctorInAppAlerts, auditLogs },
+    };
+
+    const timer = window.setTimeout(() => {
+      (Object.keys(snapshots) as WorkspaceModuleKey[]).forEach((modKey) => {
+        const serialized = JSON.stringify(snapshots[modKey]);
+        if (lastSavedHashesRef.current[modKey] === serialized) return;
+        lastSavedHashesRef.current[modKey] = serialized;
+        void saveWorkspaceModule(
+          uid,
+          modKey,
+          snapshots[modKey],
+          existingModuleKeysRef.current
+        ).catch((err) => {
+          console.error(`Firestore save failed for module "${modKey}":`, err);
+        });
+      });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authReady,
+    firebaseUser,
+    cloudHydrated,
+    students,
+    proctors,
+    clinicalSites,
+    scheduleEvents,
+    rotationAssignments,
+    slotRequests,
+    slotResponses,
+    studentWishlists,
+    attendanceRecords,
+    makeUpRequests,
+    logs,
+    certRecords,
+    assessments,
+    practiceCases,
+    studentSelfEvaluations,
+    dosimetryReadings,
+    onboardingCredentials,
+    remediationPlans,
+    labClearedRegions,
+    studentLabOverrides,
+    incidentReports,
+    didacticCourses,
+    surveyAssignments,
+    emailTemplates,
+    dispatchedEmails,
+    sharedDocuments,
+    scheduledEvalAlerts,
+    clinicalRules,
+    rolePermissions,
+    customForms,
+    customFormSubmissions,
+    cohortOutcomes,
+    partnerJobs,
+    proctorInAppAlerts,
+    auditLogs,
+  ]);
+
+  const handleGoogleSignIn = async () => {
+    setIsGoogleAuthBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      triggerToast('Signed in with Google. Your clinical database is now syncing live.');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Sign-in cancelled.';
+      if (!msg.includes('popup-closed-by-user')) {
+        triggerToast(`Google sign-in failed: ${msg}`, 'error');
+      }
+    } finally {
+      setIsGoogleAuthBusy(false);
+    }
+  };
+
+  const handleSelectLoginRole = (roleKey: RoleKey) => {
+    setLoginRoleTab(roleKey);
+    setEmailInput(DEMO_USERS[roleKey].email);
+  };
+
+  const getDefaultTabForRole = (role: DemoUser['role']) => {
+    if (role === 'Proctor') return 'shifts';
+    if (role === 'Admin') return 'assignments';
+    return 'schedule';
+  };
+
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    const user = DEMO_USERS[loginRoleTab];
+    setCurrentUser(user);
+    setActiveTab(getDefaultTabForRole(user.role));
+    setAdminSubTab('schedule');
+    setExpandedSection(null);
+    appendAudit(
+      `${user.name}`,
+      user.role,
+      'USER_SESSION_LOGIN',
+      `${user.role} Portal`,
+      'Authenticated via RadTeaching Demo Portal.'
+    );
+  };
+
+  const handleSwitchRole = (rKey: RoleKey) => {
+    if (firebaseUser && !isAdminAccount) {
+      triggerToast('Portal role switching is restricted to Program Admins.', 'error');
+      setMobileRoleSheetOpen(false);
+      return;
+    }
+    const u = DEMO_USERS[rKey];
+    setCurrentUser(
+      firebaseUser
+        ? {
+            ...u,
+            name: firebaseUser.displayName || u.name,
+            email: firebaseUser.email || u.email,
+          }
+        : u
+    );
+    setActiveTab(getDefaultTabForRole(u.role));
+    setAdminSubTab('schedule');
+    setExpandedSection(null);
+    setReviewingLog(null);
+    setMobileRoleSheetOpen(false);
+  };
+
+  const handleLogout = async () => {
+    if (currentUser) {
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'USER_SESSION_LOGOUT',
+        `${currentUser.role} Portal`,
+        'Session terminated.'
+      );
+    }
+    if (firebaseUser) {
+      try {
+        await signOut(auth);
+      } catch (err) {
+        console.error('Firebase signOut error:', err);
+      }
+    }
+    setCurrentUser(null);
+    setReviewingLog(null);
+    setMobileRoleSheetOpen(false);
+  };
+
+  // Filtered Radiology Exams for Student Search + Interactive Anatomical Body-Map
+  const filteredRadiologyExams = useMemo(() => {
+    return RADIOLOGY_EXAMS.filter((exam) => {
+      const matchesRegion = examMatchesRegionFilter(exam.region, selectedRegionFilter);
+      const matchesQuery =
+        exam.name.toLowerCase().includes(examSearchQuery.toLowerCase()) ||
+        exam.region.toLowerCase().includes(examSearchQuery.toLowerCase());
+      return matchesRegion && matchesQuery;
+    });
+  }, [examSearchQuery, selectedRegionFilter]);
+
+  // Primary Student's Own Logs & Assessments (Maya Lin STU-2027-04)
+  const primaryStudentLogs = useMemo(
+    () => logs.filter((l) => l.studentId === DEMO_USERS.student.id),
+    [logs]
+  );
+
+  const primaryStudentAssessments = useMemo(
+    () => assessments.filter((a) => a.studentId === DEMO_USERS.student.id),
+    [assessments]
+  );
+
+  // Computed Clinical Compliance Metrics (for Maya Lin)
+  const studentStats = useMemo(() => {
+    const verified = primaryStudentLogs.filter((l) => l.status === 'Verified');
+    const repeatCount = primaryStudentLogs.filter((l) => l.repeatRequired).length;
+    const repeatRatePercent =
+      primaryStudentLogs.length > 0
+        ? Number(((repeatCount / primaryStudentLogs.length) * 100).toFixed(1))
+        : 0;
+    return {
+      verifiedCount: verified.length,
+      pendingCount: primaryStudentLogs.filter((l) => l.status === 'Pending Proctor').length,
+      rejectedCount: primaryStudentLogs.filter((l) => l.status === 'Rejected').length,
+      mandatoryImgCount: verified.filter((l) => l.reqType === 'Mandatory').length,
+      certCount: certRecords.length,
+      electiveImgCount: verified.filter((l) => l.reqType === 'Elective').length,
+      headElectives: verified.filter((l) => l.region === 'Head').length,
+      verifiedFluoro: verified.filter((l) => l.region === 'Fluoroscopy Studies').length,
+      simCount: primaryStudentLogs.filter((l) => l.mode === 'Simulated').length,
+      repeatCount,
+      repeatRatePercent,
+    };
+  }, [primaryStudentLogs, certRecords]);
+
+  // Site Analytics Matrix
+  const siteAnalytics = useMemo(() => {
+    return clinicalSites.map((site) => {
+      const siteLogs = logs.filter((l) => l.siteId === site.id);
+      return {
+        ...site,
+        totalExams: siteLogs.length,
+        verifiedExams: siteLogs.filter((l) => l.status === 'Verified').length,
+        pendingExams: siteLogs.filter((l) => l.status === 'Pending Proctor').length,
+        procedures: siteLogs.map((l) => l.procedureName),
+      };
+    });
+  }, [logs, clinicalSites]);
+
+  const handleStudentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    const proc = RADIOLOGY_EXAMS.find((p) => p.id === selectedProcId);
+    // Strict Active Check-In Site Lock: if checked in via geofence, enforce checked-in site
+    const activeStudentShift = attendanceRecords.find(
+      (r) => r.studentId === DEMO_USERS.student.id && r.status === 'Active'
+    );
+    const effectiveSiteId = activeStudentShift ? activeStudentShift.siteId : selectedSiteId;
+    const site = clinicalSites.find((s) => s.id === effectiveSiteId);
+
+    if (!proc || !site) {
+      triggerToast('Please select a valid radiology exam and clinical site.', 'error');
+      return;
+    }
+
+    const effectiveStudentLabMap = {
+      ...labClearedRegions,
+      ...(studentLabOverrides[DEMO_USERS.student.id] || {}),
+    };
+    if (effectiveStudentLabMap[proc.region] === false) {
+      triggerToast(
+        `Didactic Readiness Gate: "${proc.region}" is currently Practice Only (Lab Pending). Switch to Quick Case List mode to log non-competency volume until lab clearance is granted.`,
+        'error'
+      );
+      return;
+    }
+
+    if (execMode === 'Simulated' && !proc.simEligible) {
+      triggerToast(`Compliance Block: "${proc.name}" is NOT eligible for simulation.`, 'error');
+      return;
+    }
+    if (execMode === 'Simulated' && studentStats.simCount >= 10) {
+      triggerToast('Compliance Block: Maximum of 10 imaging simulations reached.', 'error');
+      return;
+    }
+
+    const samePatientSameDay = logs.filter(
+      (l) =>
+        l.patientRef.trim().toUpperCase() === patientRef.trim().toUpperCase() &&
+        l.datePerformed === datePerformed
+    );
+    if (samePatientSameDay.length >= 3) {
+      triggerToast(
+        'Compliance Violation: Candidate cannot perform >3 competencies per day on the same patient.',
+        'error'
+      );
+      return;
+    }
+
+    if (!studentAttestChecked) {
+      triggerToast(
+        'You must sign the Student Truthfulness & In-Person Attestation before submitting.',
+        'error'
+      );
+      return;
+    }
+
+    const sanitizedViews = viewEntries.filter((v) => v.viewName.trim());
+    const derivedViewsSummary =
+      sanitizedViews.length > 0
+        ? sanitizedViews.map((v) => v.viewName.trim()).join(', ')
+        : viewsTaken;
+    const firstView = sanitizedViews[0];
+    const resolvedKvp = firstView?.kvp || kvp;
+    const resolvedMas = firstView?.mas || mas;
+    const resolvedSid = firstView?.sid || sid;
+
+    const newLog: CompetencyLog = {
+      id: `LOG-${1000 + logs.length + 1}`,
+      studentId: currentUser.id,
+      studentName: currentUser.name,
+      assignedProctorId: currentUser.assignedProctorId || 'PRC-109',
+      procedureId: proc.id,
+      procedureName: proc.name,
+      region: proc.region,
+      reqType: proc.type,
+      siteId: site.id,
+      siteCode: site.code,
+      siteName: site.name,
+      datePerformed,
+      patientRef,
+      mode: execMode,
+      viewsTaken: derivedViewsSummary,
+      viewBreakdown: sanitizedViews.length > 0 ? sanitizedViews : undefined,
+      technique: { kVp: resolvedKvp, mAs: resolvedMas, sid: resolvedSid, grid: gridMode },
+      studentNotes,
+      repeatRequired,
+      repeatReason: repeatRequired ? repeatReason : '',
+      deIdCritiqueRef: deIdCritiqueRef.trim(),
+      studentAttested: true,
+      studentAttestTime: new Date().toLocaleString() + ' EST',
+      status: 'Pending Proctor',
+      proctorId: '',
+      proctorName: '',
+      competencyLevel: '',
+      proctorNotes: '',
+      proctorAttested: false,
+      proctorAttestTime: '',
+      adminNotes: '',
+      isNewNotification: true,
+    };
+
+    setLogs([newLog, ...logs]);
+    if (firebaseUser?.emailVerified) {
+      void syncCompetencyLogToCloud(firebaseUser.uid, newLog).catch((err) => {
+        console.error('Competency Firestore sync error:', err);
+      });
+    }
+    setProctorInAppAlerts((prev) => [
+      {
+        id: `PN-${Date.now()}`,
+        type: 'competency',
+        title: `New Competency Sign-Off: ${proc.name}`,
+        detail: `${currentUser.shortName || currentUser.name} logged ${sanitizedViews.length || 1} view(s) at ${site.code} (${site.name}).`,
+        siteCode: site.code,
+        time: 'Just now',
+        unread: true,
+      },
+      ...prev,
+    ]);
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'COMPETENCY_LOGGED',
+      `${newLog.id} (${proc.name})`,
+      `Site: ${site.code} (${site.name})${
+        activeStudentShift ? ' [Geofence Locked]' : ''
+      } | Region: ${proc.region} | Mode: ${execMode} | Repeat: ${
+        repeatRequired ? `YES (${repeatReason})` : 'No (First-Time)'
+      } | Views (${sanitizedViews.length || 1}): ${derivedViewsSummary} | Tech: ${resolvedKvp}kVp/${resolvedMas}mAs/${resolvedSid}`
+    );
+
+    setStudentAttestChecked(false);
+    setStudentNotes('');
+    setRepeatRequired(false);
+    setRepeatReason('Positioning Error');
+    setDeIdCritiqueRef('');
+    setActiveTab('progress');
+    triggerToast(`Exam "${proc.name}" submitted at ${site.code}! In-app alert sent to your Proctor.`);
+  };
+
+  const handleCertSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    const certItem = PATIENT_CARE_CERTS.find((c) => c.id === selectedCertId);
+    const siteItem = clinicalSites.find((s) => s.id === certSiteId);
+    if (!certItem || !siteItem) return;
+
+    const newCert: CertRecord = {
+      id: `CRT-${500 + certRecords.length + 1}`,
+      studentId: currentUser.id,
+      studentName: currentUser.name,
+      certId: certItem.id,
+      certName: certItem.name,
+      credentialNumber: certCredentialNum || 'Clinical Sign-off',
+      issueDate: certIssueDate,
+      expirationDate: certExpDate || 'N/A',
+      siteName: siteItem.name,
+      status: 'Pending Verification',
+      verifiedBy: 'Awaiting Proctor',
+    };
+
+    setCertRecords([newCert, ...certRecords]);
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'CERTIFICATION_LOGGED',
+      `${newCert.id} (${certItem.name})`,
+      `Credential: ${newCert.credentialNumber} | Site: ${siteItem.name}`
+    );
+    triggerToast(`${certItem.name} recorded under Certifications & Patient Care.`);
+  };
+
+  const handleResubmitRejected = (logId: string) => {
+    if (!currentUser) return;
+    setLogs((prev) =>
+      prev.map((l) =>
+        l.id === logId
+          ? {
+              ...l,
+              status: 'Pending Proctor',
+              isNewNotification: true,
+              studentAttestTime: new Date().toLocaleString() + ' EST',
+            }
+          : l
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'COMPETENCY_RESUBMITTED',
+      logId,
+      'Student revised and resubmitted rejected competency to Proctor queue.'
+    );
+    triggerToast(`Competency ${logId} resubmitted to your Proctor for review.`);
+  };
+
+  const handleProctorDecisionSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewingLog || !currentUser) return;
+
+    if (proctorDecision === 'reject') {
+      if (!proctorNotes.trim()) {
+        triggerToast('Please provide clear remediation/rejection feedback for the student.', 'error');
+        return;
+      }
+
+      setLogs((prev) =>
+        prev.map((item) =>
+          item.id === reviewingLog.id
+            ? {
+                ...item,
+                status: 'Rejected',
+                proctorId: currentUser.id,
+                proctorName: currentUser.name,
+                competencyLevel: 'Returned for Revision / Repeat',
+                proctorNotes,
+                proctorAttested: false,
+                proctorAttestTime: new Date().toLocaleString() + ' EST',
+                isNewNotification: false,
+              }
+            : item
+        )
+      );
+
+      appendAudit(
+        currentUser.name,
+        'Proctor',
+        'COMPETENCY_REJECTED_RETURNED',
+        `${reviewingLog.id} (${reviewingLog.procedureName})`,
+        `Rejected & sent back to ${reviewingLog.studentName}. Reason: "${proctorNotes}"`
+      );
+
+      setReviewingLog(null);
+      setProctorNotes('');
+      setProctorAttestChecked(false);
+      triggerToast(
+        `Competency ${reviewingLog.id} rejected and sent back to ${reviewingLog.studentName}.`,
+        'error'
+      );
+      return;
+    }
+
+    if (!proctorAttestChecked) {
+      triggerToast('Proctor Attestation confirming direct physical observation is required.', 'error');
+      return;
+    }
+
+    const coveringTech = coveringTechId
+      ? COVERING_TECHNOLOGISTS.find(
+          (t) => t.id === coveringTechId && t.siteId === reviewingLog.siteId
+        )
+      : undefined;
+
+    setLogs((prev) =>
+      prev.map((item) =>
+        item.id === reviewingLog.id
+          ? {
+              ...item,
+              status: 'Verified',
+              proctorId: currentUser.id,
+              proctorName: currentUser.name,
+              coveringTechId: coveringTech?.id,
+              coveringTechName: coveringTech
+                ? `${coveringTech.name}, ${coveringTech.credentials}`
+                : undefined,
+              competencyLevel: proctorRating,
+              proctorNotes:
+                proctorNotes || 'Performed independently and effectively per clinical standards.',
+              proctorAttested: true,
+              proctorAttestTime: new Date().toLocaleString() + ' EST',
+              isNewNotification: false,
+            }
+          : item
+      )
+    );
+
+    if (coveringTech) {
+      appendAudit(
+        `${coveringTech.name}, ${coveringTech.credentials}`,
+        'Covering Technologist',
+        'COVERING_TECH_COMPETENCY_SIGN_OFF',
+        `${reviewingLog.id} (${reviewingLog.procedureName})`,
+        `Primary Assigned Lead Proctor: ${currentUser.name} (${currentUser.id}) | Covering Technologist: ${coveringTech.name}, ${coveringTech.credentials} (${coveringTech.id}) at ${reviewingLog.siteName} | Level: ${proctorRating} | Physical observation attested. Record LOCKED.`
+      );
+    } else {
+      appendAudit(
+        currentUser.name,
+        'Proctor',
+        'PROCTOR_ATTESTATION_VERIFIED',
+        `${reviewingLog.id} (${reviewingLog.procedureName})`,
+        `Competency Level: ${proctorRating} | Physical observation attested. Record LOCKED.`
+      );
+    }
+
+    setReviewingLog(null);
+    setProctorNotes('');
+    setProctorAttestChecked(false);
+    setCoveringTechId('');
+    triggerToast(
+      coveringTech
+        ? `Verified & locked ${reviewingLog.id} via Covering Technologist ${coveringTech.name} (for ${currentUser.name}).`
+        : `Verified & locked ${reviewingLog.id} (${reviewingLog.procedureName}).`
+    );
+  };
+
+  const handleAcknowledgeNotifications = () => {
+    setLogs((prev) => prev.map((l) => ({ ...l, isNewNotification: false })));
+  };
+
+  const handleAddOverallAssessment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!overallSummary.trim() || !currentUser) return;
+    const targetStudent =
+      students.find((s) => s.id === selectedAssessmentStudentId) || students[0];
+    if (!targetStudent) return;
+
+    const isProctorLikert = currentUser.role === 'Proctor';
+    const computedGpa = isProctorLikert ? calculateProfessionalismGpa(likertScores) : undefined;
+    const resolvedRating =
+      isProctorLikert && computedGpa !== undefined
+        ? `${getGpaPerformanceTier(computedGpa)} (${computedGpa.toFixed(2)} / 5.00)`
+        : overallRating;
+
+    const newAsm: StudentAssessment = {
+      id: `ASM-0${assessments.length + 1}`,
+      studentId: targetStudent.id,
+      studentName: targetStudent.name,
+      authorRole: currentUser.role,
+      authorName: currentUser.name,
+      date: '2026-12-06',
+      evaluationWeek: isProctorLikert ? evaluationWeek : undefined,
+      rating: resolvedRating,
+      summary: overallSummary,
+      rubricScores: isProctorLikert ? { ...likertScores } : undefined,
+      professionalismGpa: computedGpa,
+    };
+    setAssessments([newAsm, ...assessments]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      isProctorLikert ? 'WEEKLY_LIKERT_EVALUATION_ADDED' : 'OVERALL_ASSESSMENT_ADDED',
+      `${targetStudent.name} (${targetStudent.id})`,
+      isProctorLikert && computedGpa !== undefined
+        ? `${evaluationWeek} | Professionalism GPA: ${computedGpa.toFixed(2)} / 5.00 (${resolvedRating}) — "${overallSummary.slice(0, 60)}..."`
+        : `Rating: ${resolvedRating} — "${overallSummary.slice(0, 60)}..."`
+    );
+    setOverallSummary('');
+    triggerToast(
+      isProctorLikert && computedGpa !== undefined
+        ? `Weekly 5-Point Likert evaluation saved for ${targetStudent.name} (GPA ${computedGpa.toFixed(2)} / 5.00).`
+        : `Overall clinical evaluation saved to ${targetStudent.name}'s record.`
+    );
+  };
+
+  const handleSaveAdminNote = (logId: string) => {
+    const note = adminNoteDrafts[logId];
+    if (!note || !currentUser) return;
+    setLogs((prev) => prev.map((l) => (l.id === logId ? { ...l, adminNotes: note } : l)));
+    appendAudit(currentUser.name, 'Admin', 'ADMIN_REVIEW_NOTE_ADDED', logId, `Admin Note: "${note}"`);
+    triggerToast(`Administrative review note saved on ${logId}.`);
+  };
+
+  // Helper: Resolve GPS coordinates based on selected simulation or live browser geolocation mode
+  const resolveGpsPosition = async (
+    site: ClinicalSite,
+    mode: GpsSimMode
+  ): Promise<{
+    lat: number;
+    lng: number;
+    source: 'Simulated Onsite' | 'Simulated Offsite' | 'Live Browser GPS';
+  }> => {
+    if (mode === 'onsite') {
+      const coords = getSimulatedCoordsForDistance(site, 42);
+      return { ...coords, source: 'Simulated Onsite' };
+    }
+    if (mode === 'offsite') {
+      const coords = getSimulatedCoordsForDistance(site, 1800);
+      return { ...coords, source: 'Simulated Offsite' };
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      throw new Error(
+        'Browser geolocation is unavailable here. Switch GPS mode to Simulate Onsite (42m) or Simulate Offsite (1.8km).'
+      );
+    }
+    return new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) =>
+          resolve({
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+            source: 'Live Browser GPS',
+          }),
+        () =>
+          reject(
+            new Error(
+              'Live location permission denied or unavailable. Switch GPS mode to Simulate Onsite (42m) or Simulate Offsite (1.8km).'
+            )
+          ),
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+      );
+    });
+  };
+
+  // Auto-Assign End-of-Site Surveys whenever a rotation reaches its end date (<= 2026-12-08)
+  const ensureEndOfRotationSurvey = (
+    student: StudentProfile,
+    site: ClinicalSite,
+    endDate?: string
+  ): boolean => {
+    if (!endDate || endDate > '2026-12-08') return false;
+    let addedOrEnabled = false;
+    setSurveyAssignments((prev) => {
+      const existing = prev.find((s) => s.studentId === student.id && s.siteId === site.id);
+      if (existing) {
+        if (existing.assigned && existing.autoAssigned && existing.rotationEndDate === endDate) {
+          return prev;
+        }
+        addedOrEnabled = true;
+        return prev.map((s) =>
+          s.id === existing.id
+            ? { ...s, assigned: true, autoAssigned: true, rotationEndDate: endDate }
+            : s
+        );
+      }
+      addedOrEnabled = true;
+      return [
+        {
+          id: `SRV-AUTO-${Date.now()}-${student.id.slice(-2)}`,
+          studentId: student.id,
+          studentName: student.name,
+          studentShort: student.shortName || student.name.split(' ')[0],
+          siteId: site.id,
+          siteCode: site.code,
+          siteName: site.name,
+          assigned: true,
+          completed: false,
+          autoAssigned: true,
+          rotationEndDate: endDate,
+        },
+        ...prev,
+      ];
+    });
+    return addedOrEnabled;
+  };
+
+  const handleSyncAutoSurveys = () => {
+    if (!currentUser) return;
+    const todayIso = '2026-12-08';
+    const endedRotations = rotationAssignments.filter(
+      (r) => r.endDate && r.endDate <= todayIso
+    );
+    let newlyAssigned = 0;
+
+    setSurveyAssignments((prev) => {
+      const next = [...prev];
+      endedRotations.forEach((rot) => {
+        const site = clinicalSites.find((s) => s.id === rot.siteId);
+        const student = students.find((st) => st.id === rot.studentId);
+        if (!site || !student) return;
+        const idx = next.findIndex(
+          (sv) => sv.studentId === student.id && sv.siteId === site.id
+        );
+        if (idx >= 0) {
+          if (!next[idx].assigned || !next[idx].autoAssigned) {
+            next[idx] = {
+              ...next[idx],
+              assigned: true,
+              autoAssigned: true,
+              rotationEndDate: rot.endDate,
+            };
+            newlyAssigned += 1;
+          }
+        } else {
+          next.unshift({
+            id: `SRV-AUTO-${Date.now()}-${newlyAssigned}`,
+            studentId: student.id,
+            studentName: student.name,
+            studentShort: student.shortName || student.name.split(' ')[0],
+            siteId: site.id,
+            siteCode: site.code,
+            siteName: site.name,
+            assigned: true,
+            completed: false,
+            autoAssigned: true,
+            rotationEndDate: rot.endDate,
+          });
+          newlyAssigned += 1;
+        }
+      });
+      return next;
+    });
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'AUTO_SURVEY_SYNC_EXECUTED',
+      `${endedRotations.length} Ended Rotation(s)`,
+      `Evaluated ${rotationAssignments.length} rotation date ranges against ${todayIso}; auto-assigned/updated ${newlyAssigned} end-of-site survey(s).`
+    );
+    triggerToast(
+      newlyAssigned > 0
+        ? `Auto-assigned ${newlyAssigned} end-of-rotation site survey(s).`
+        : `All ${endedRotations.length} completed rotation(s) already have active site surveys assigned.`
+    );
+  };
+
+  const handleSaveRotationAssignment = (payload: {
+    studentId: string;
+    proctorId: string;
+    siteId: string;
+    assignedDays: Weekday[];
+    shiftStart: string;
+    shiftEnd: string;
+    startDate?: string;
+    endDate?: string;
+  }) => {
+    if (!currentUser) return;
+    const student = students.find((s) => s.id === payload.studentId);
+    const proctor = proctors.find((p) => p.id === payload.proctorId);
+    const site = clinicalSites.find((s) => s.id === payload.siteId);
+    if (!student || !proctor || !site) {
+      triggerToast('Select a valid student, proctor, and clinical site.', 'error');
+      return;
+    }
+
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === student.id
+          ? {
+              ...s,
+              assignedSiteId: site.id,
+              assignedSite: site.name,
+              assignedProctorId: proctor.id,
+            }
+          : s
+      )
+    );
+
+    const existing = rotationAssignments.find((a) => a.studentId === student.id);
+    const resolvedStartDate = payload.startDate || existing?.startDate || '2026-11-02';
+    const resolvedEndDate = payload.endDate || existing?.endDate || '2026-12-18';
+    if (existing) {
+      setRotationAssignments((prev) =>
+        prev.map((a) =>
+          a.studentId === student.id
+            ? {
+                ...a,
+                proctorId: proctor.id,
+                proctorName: proctor.name,
+                siteId: site.id,
+                siteName: site.name,
+                assignedDays: payload.assignedDays,
+                shiftStart: payload.shiftStart,
+                shiftEnd: payload.shiftEnd,
+                startDate: resolvedStartDate,
+                endDate: resolvedEndDate,
+                active: true,
+              }
+            : a
+        )
+      );
+    } else {
+      const created: SiteRotationAssignment = {
+        id: `ROT-${201 + rotationAssignments.length}`,
+        studentId: student.id,
+        studentName: student.name,
+        cohort: student.cohort,
+        proctorId: proctor.id,
+        proctorName: proctor.name,
+        siteId: site.id,
+        siteName: site.name,
+        assignedDays: payload.assignedDays,
+        shiftStart: payload.shiftStart,
+        shiftEnd: payload.shiftEnd,
+        startDate: resolvedStartDate,
+        endDate: resolvedEndDate,
+        active: true,
+      };
+      setRotationAssignments((prev) => [created, ...prev]);
+    }
+
+    const autoAssigned = ensureEndOfRotationSurvey(student, site, resolvedEndDate);
+    const radiusFt = site.geofenceRadiusFeet ?? metersToFeet(site.geofenceRadiusMeters);
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SITE_ROTATION_ASSIGNED',
+      `${student.name} (${student.id}) → ${site.name}`,
+      `Lead Proctor: ${proctor.name} | Dates: ${resolvedStartDate} → ${resolvedEndDate} | Days: ${payload.assignedDays.join(', ')} | Shift: ${payload.shiftStart}–${payload.shiftEnd} | Geofence: ${radiusFt} ft.${
+        autoAssigned ? ' | Auto-assigned End-of-Site Survey.' : ''
+      }`
+    );
+    triggerToast(
+      `Saved rotation for ${student.name} at ${site.name} (${resolvedStartDate} → ${resolvedEndDate}).${
+        autoAssigned ? ' End-of-site survey auto-assigned.' : ''
+      }`
+    );
+  };
+
+  const handleRemoveRotationAssignment = (assignmentId: string) => {
+    if (!currentUser) return;
+    const target = rotationAssignments.find((a) => a.id === assignmentId);
+    if (!target) return;
+    setRotationAssignments((prev) => prev.filter((a) => a.id !== assignmentId));
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SITE_ROTATION_REMOVED',
+      `${target.studentName} (${target.siteName})`,
+      `Removed clinical rotation schedule (${target.assignedDays.join(', ')} · ${target.shiftStart}–${target.shiftEnd}).`
+    );
+    triggerToast(`Removed clinical rotation for ${target.studentName}.`);
+  };
+
+  const handleGeofenceCheckIn = async () => {
+    if (!currentUser) return;
+    const assignment = rotationAssignments.find(
+      (a) => a.studentId === DEMO_USERS.student.id && a.active
+    );
+    const site = clinicalSites.find((s) => s.id === assignment?.siteId);
+    if (!assignment || !site) {
+      triggerToast('No active clinical site rotation is assigned for check-in.', 'error');
+      return;
+    }
+
+    try {
+      const coords = await resolveGpsPosition(site, gpsSimMode);
+      const distanceMeters = calculateHaversineMeters(coords.lat, coords.lng, site.lat, site.lng);
+      const isOnsite = distanceMeters <= site.geofenceRadiusMeters;
+      const checkInTime = getCurrentHHMM();
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const dayOfWeek = getWeekdayFromDate();
+      const flags = evaluateAttendanceFlags({
+        scheduledStart: assignment.shiftStart,
+        scheduledEnd: assignment.shiftEnd,
+        checkInTime,
+        checkOutTime: null,
+        checkInDistanceMeters: distanceMeters,
+        geofenceRadiusMeters: site.geofenceRadiusMeters,
+        status: 'Active',
+      });
+
+      const newShift: ShiftAttendanceRecord = {
+        id: `ATT-${501 + attendanceRecords.length}`,
+        assignmentId: assignment.id,
+        studentId: assignment.studentId,
+        studentName: assignment.studentName,
+        cohort: assignment.cohort,
+        proctorId: assignment.proctorId,
+        proctorName: assignment.proctorName,
+        siteId: site.id,
+        siteName: site.name,
+        date: todayIso,
+        dayOfWeek,
+        scheduledStart: assignment.shiftStart,
+        scheduledEnd: assignment.shiftEnd,
+        checkInTime,
+        checkOutTime: null,
+        checkInLat: coords.lat,
+        checkInLng: coords.lng,
+        checkInDistanceMeters: distanceMeters,
+        checkOutDistanceMeters: null,
+        gpsStatus: isOnsite ? 'Verified Onsite' : 'Out of Bounds',
+        gpsSource: coords.source,
+        flags,
+        status: 'Active',
+        proctorVerified: false,
+        proctorVerifiedBy: '',
+        proctorVerifiedAt: '',
+      };
+
+      setAttendanceRecords((prev) => [newShift, ...prev]);
+      // Active Check-In Site Lock: automatically lock exam/case site selector to checked-in site
+      setSelectedSiteId(site.id);
+      appendAudit(
+        currentUser.name,
+        'Student',
+        'GEOFENCE_SHIFT_CHECK_IN',
+        `${newShift.id} · ${site.name}`,
+        `Checked in at ${checkInTime} (${coords.source}) | Distance: ${formatDistanceLabel(
+          distanceMeters
+        )} (Radius ${site.geofenceRadiusMeters}m) | GPS: ${newShift.gpsStatus}${
+          flags.length > 0 ? ` | Flags: ${flags.join(', ')}` : ' | Punctuality: On-Time'
+        }`
+      );
+
+      if (!isOnsite) {
+        triggerToast(
+          `Checked in Out of Bounds (${formatDistanceLabel(distanceMeters)} away). Offsite GPS flag logged.`,
+          'error'
+        );
+      } else {
+        triggerToast(
+          `Geofence Check-In Verified Onsite (${formatDistanceLabel(distanceMeters)}) at ${site.name}.`
+        );
+      }
+    } catch (err) {
+      triggerToast(
+        err instanceof Error ? err.message : 'Unable to acquire GPS location for check-in.',
+        'error'
+      );
+    }
+  };
+
+  const handleGeofenceCheckOut = async (shiftId: string) => {
+    if (!currentUser) return;
+    const shift = attendanceRecords.find((r) => r.id === shiftId);
+    const site = clinicalSites.find((s) => s.id === shift?.siteId);
+    if (!shift || !site) return;
+
+    try {
+      const coords = await resolveGpsPosition(site, gpsSimMode);
+      const checkOutDistanceMeters = calculateHaversineMeters(
+        coords.lat,
+        coords.lng,
+        site.lat,
+        site.lng
+      );
+      const checkOutTime = getCurrentHHMM();
+      const updatedFlags = evaluateAttendanceFlags({
+        scheduledStart: shift.scheduledStart,
+        scheduledEnd: shift.scheduledEnd,
+        checkInTime: shift.checkInTime,
+        checkOutTime,
+        checkInDistanceMeters: shift.checkInDistanceMeters,
+        geofenceRadiusMeters: site.geofenceRadiusMeters,
+        status: 'Completed',
+      });
+
+      setAttendanceRecords((prev) =>
+        prev.map((r) =>
+          r.id === shiftId
+            ? {
+                ...r,
+                checkOutTime,
+                checkOutDistanceMeters,
+                flags: updatedFlags,
+                status: 'Completed',
+              }
+            : r
+        )
+      );
+
+      appendAudit(
+        currentUser.name,
+        'Student',
+        'GEOFENCE_SHIFT_CHECK_OUT',
+        `${shift.id} · ${site.name}`,
+        `Checked out at ${checkOutTime} (${coords.source}, ${formatDistanceLabel(
+          checkOutDistanceMeters
+        )})${
+          updatedFlags.length > 0
+            ? ` | Flags: ${updatedFlags.join(', ')}`
+            : ' | Completed On-Time'
+        }`
+      );
+
+      triggerToast(
+        updatedFlags.some((f) => f.includes('Left Early'))
+          ? `Shift checked out at ${checkOutTime}. Early departure flag recorded for Proctor review.`
+          : `Shift checked out at ${checkOutTime} and queued for Proctor verification.`
+      );
+    } catch (err) {
+      triggerToast(
+        err instanceof Error ? err.message : 'Unable to acquire GPS location for check-out.',
+        'error'
+      );
+    }
+  };
+
+  const handleProctorVerifyShift = (recordId: string, delegatedCoveringTechId?: string) => {
+    if (!currentUser) return;
+    const target = attendanceRecords.find((r) => r.id === recordId);
+    if (!target) return;
+    const verifiedAt = new Date().toLocaleString() + ' EST';
+    const coveringTech = delegatedCoveringTechId
+      ? COVERING_TECHNOLOGISTS.find(
+          (t) => t.id === delegatedCoveringTechId && t.siteId === target.siteId
+        )
+      : undefined;
+
+    setAttendanceRecords((prev) =>
+      prev.map((r) =>
+        r.id === recordId
+          ? {
+              ...r,
+              proctorVerified: true,
+              proctorVerifiedBy: coveringTech
+                ? `${coveringTech.name}, ${coveringTech.credentials} (Covering for ${currentUser.name})`
+                : currentUser.name,
+              proctorVerifiedAt: verifiedAt,
+              coveringTechId: coveringTech?.id,
+              coveringTechName: coveringTech
+                ? `${coveringTech.name}, ${coveringTech.credentials}`
+                : undefined,
+            }
+          : r
+      )
+    );
+
+    if (coveringTech) {
+      appendAudit(
+        `${coveringTech.name}, ${coveringTech.credentials}`,
+        'Covering Technologist',
+        'COVERING_TECH_SHIFT_VERIFIED',
+        `${target.id} · ${target.studentName} (${target.date})`,
+        `Primary Proctor: ${currentUser.name} (${currentUser.id}) | Covering Technologist: ${coveringTech.name}, ${coveringTech.credentials} (${coveringTech.id}) at ${target.siteName} | In: ${
+          target.checkInTime || '—'
+        } / Out: ${target.checkOutTime || 'Active'} | GPS: ${target.gpsStatus} (${formatDistanceLabel(
+          target.checkInDistanceMeters
+        )})${target.flags.length > 0 ? ` | Flags Reviewed: ${target.flags.join(', ')}` : ' | On-Time'}`
+      );
+      triggerToast(
+        `Shift verified for ${target.studentName} by Covering Tech ${coveringTech.name} (for ${currentUser.name}).`
+      );
+    } else {
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'PROCTOR_SHIFT_ATTENDANCE_VERIFIED',
+        `${target.id} · ${target.studentName} (${target.date})`,
+        `Site: ${target.siteName} | In: ${target.checkInTime || '—'} / Out: ${
+          target.checkOutTime || 'Active'
+        } | GPS: ${target.gpsStatus} (${formatDistanceLabel(target.checkInDistanceMeters)})${
+          target.flags.length > 0 ? ` | Flags Reviewed: ${target.flags.join(', ')}` : ' | On-Time'
+        }`
+      );
+      triggerToast(`Shift attendance verified & signed for ${target.studentName} (${target.date}).`);
+    }
+  };
+
+  // Batch Shift Verification for Clean, Geofence-Verified On-Time Shifts
+  const handleBatchVerifyShifts = (recordIds: string[], delegatedCoveringTechId?: string) => {
+    if (!currentUser || recordIds.length === 0) return;
+    const eligibleRecords = attendanceRecords.filter(
+      (r) => recordIds.includes(r.id) && isCleanOnTimeShiftForBatch(r)
+    );
+    if (eligibleRecords.length === 0) {
+      triggerToast(
+        'No clean on-time geofenced shifts selected. Flagged shifts require individual review.',
+        'error'
+      );
+      return;
+    }
+
+    const eligibleIdSet = new Set(eligibleRecords.map((r) => r.id));
+    const verifiedAt = new Date().toLocaleString() + ' EST';
+    const coveringTech = delegatedCoveringTechId
+      ? COVERING_TECHNOLOGISTS.find((t) => t.id === delegatedCoveringTechId)
+      : undefined;
+
+    setAttendanceRecords((prev) =>
+      prev.map((r) => {
+        if (!eligibleIdSet.has(r.id)) return r;
+        const matchedCover =
+          coveringTech && coveringTech.siteId === r.siteId ? coveringTech : undefined;
+        return {
+          ...r,
+          proctorVerified: true,
+          proctorVerifiedBy: matchedCover
+            ? `${matchedCover.name}, ${matchedCover.credentials} (Covering for ${currentUser.name})`
+            : currentUser.name,
+          proctorVerifiedAt: verifiedAt,
+          coveringTechId: matchedCover?.id,
+          coveringTechName: matchedCover
+            ? `${matchedCover.name}, ${matchedCover.credentials}`
+            : undefined,
+        };
+      })
+    );
+
+    const summaryIds = eligibleRecords.map((r) => `${r.id} (${r.studentName})`).join(', ');
+    if (coveringTech) {
+      appendAudit(
+        `${coveringTech.name}, ${coveringTech.credentials}`,
+        'Covering Technologist',
+        'COVERING_TECH_BATCH_SHIFT_VERIFIED',
+        `${eligibleRecords.length} On-Time Shift(s)`,
+        `Primary Proctor: ${currentUser.name} (${currentUser.id}) | Covering Technologist: ${coveringTech.name}, ${coveringTech.credentials} (${coveringTech.id}) | Batch-verified clean geofenced shifts: ${summaryIds}`
+      );
+    } else {
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'PROCTOR_BATCH_SHIFT_VERIFIED',
+        `${eligibleRecords.length} On-Time Shift(s)`,
+        `Batch-verified clean geofence-confirmed on-time shifts: ${summaryIds}`
+      );
+    }
+
+    triggerToast(
+      `Batch verified ${eligibleRecords.length} clean on-time shift${
+        eligibleRecords.length === 1 ? '' : 's'
+      }${coveringTech ? ` via Covering Tech ${coveringTech.name}` : ''}.`
+    );
+  };
+
+  // Admin: Toggle Didactic Lab Cleared vs Practice Only (Program Default OR Per-Student Override)
+  const handleToggleLabRegion = (region: string, studentId?: string) => {
+    if (!currentUser) return;
+    if (studentId) {
+      const targetStudent = students.find((s) => s.id === studentId);
+      const currentOverride = studentLabOverrides[studentId]?.[region];
+      const currentVal =
+        currentOverride !== undefined ? currentOverride : labClearedRegions[region] !== false;
+      const nextVal = !currentVal;
+
+      setStudentLabOverrides((prev) => ({
+        ...prev,
+        [studentId]: {
+          ...(prev[studentId] || {}),
+          [region]: nextVal,
+        },
+      }));
+
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'STUDENT_LAB_CLEARANCE_OVERRIDE',
+        `${targetStudent?.name || studentId} · ${region}`,
+        `Set individual student didactic gate to ${
+          nextVal ? 'Lab Cleared (Competency Eligible)' : 'Practice Only (Lab Pending)'
+        }.`
+      );
+      triggerToast(
+        `${targetStudent?.shortName || studentId} · ${region} set to ${
+          nextVal ? 'Lab Cleared' : 'Practice Only (Lab Pending)'
+        }.`
+      );
+      return;
+    }
+
+    const currentlyCleared = labClearedRegions[region] !== false;
+    const nextCleared = !currentlyCleared;
+    setLabClearedRegions((prev) => ({ ...prev, [region]: nextCleared }));
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'DIDACTIC_LAB_CLEARANCE_UPDATED',
+      `${region} Procedures (Program Default)`,
+      `Didactic readiness gate changed to ${
+        nextCleared ? 'Lab Cleared (Competency Eligible)' : 'Practice Only (Lab Pending)'
+      }.`
+    );
+    triggerToast(
+      `${region} set to ${nextCleared ? 'Lab Cleared' : 'Practice Only (Lab Pending)'}.`
+    );
+  };
+
+  const handleResetStudentLabOverrides = (studentId: string) => {
+    if (!currentUser) return;
+    const targetStudent = students.find((s) => s.id === studentId);
+    setStudentLabOverrides((prev) => {
+      const copy = { ...prev };
+      delete copy[studentId];
+      return copy;
+    });
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'STUDENT_LAB_OVERRIDES_RESET',
+      `${targetStudent?.name || studentId}`,
+      'Cleared individual student lab readiness overrides; restored Program Default clearance.'
+    );
+    triggerToast(
+      `Restored Program Default lab clearances for ${targetStudent?.shortName || studentId}.`
+    );
+  };
+
+  // Student: Submit Make-Up Shift Request for Missed or Left-Early Attendance Flag
+  const handleRequestMakeUpShift = (payload: {
+    sourceShiftId: string;
+    proposedDate: string;
+    proposedSiteId: string;
+    proposedShiftStart: string;
+    proposedShiftEnd: string;
+    reason: string;
+  }) => {
+    if (!currentUser) return;
+    const sourceShift = attendanceRecords.find((r) => r.id === payload.sourceShiftId);
+    const site = clinicalSites.find((s) => s.id === payload.proposedSiteId) || clinicalSites[0];
+    if (!sourceShift || !site) {
+      triggerToast('Select a valid flagged shift and clinical site for make-up scheduling.', 'error');
+      return;
+    }
+
+    const deficitHours = calculateShiftDeficitHours(sourceShift);
+    const sourceFlag =
+      sourceShift.flags.find(
+        (f) => f.includes('Missed Assigned Day') || f.includes('Left Early')
+      ) ||
+      sourceShift.flags[0] ||
+      'Attendance Deficit';
+
+    const newRequest: MakeUpShiftRequest = {
+      id: `MKP-${301 + makeUpRequests.length}`,
+      studentId: DEMO_USERS.student.id,
+      studentName: DEMO_USERS.student.name,
+      cohort: DEMO_USERS.student.cohort || 'Class of 2027',
+      proctorId: sourceShift.proctorId || DEMO_USERS.student.assignedProctorId || 'PRC-109',
+      sourceShiftId: sourceShift.id,
+      sourceDate: sourceShift.date,
+      sourceFlag,
+      deficitHours: Number(deficitHours.toFixed(1)),
+      proposedDate: payload.proposedDate,
+      proposedSiteId: site.id,
+      proposedSiteName: site.name,
+      proposedShiftStart: payload.proposedShiftStart,
+      proposedShiftEnd: payload.proposedShiftEnd,
+      reason: payload.reason.trim() || `Make-up hours for ${sourceFlag} on ${sourceShift.date}.`,
+      status: 'Pending Approval',
+      submittedAt: new Date().toLocaleString() + ' EST',
+      reviewedBy: '',
+      reviewedAt: '',
+    };
+
+    setMakeUpRequests((prev) => [newRequest, ...prev]);
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'MAKEUP_SHIFT_REQUESTED',
+      `${newRequest.id} · ${site.name} (${payload.proposedDate})`,
+      `Recovering ${newRequest.deficitHours}h deficit from ${sourceShift.id} (${sourceFlag}) | Proposed: ${payload.proposedDate} ${payload.proposedShiftStart}–${payload.proposedShiftEnd} at ${site.name}.`
+    );
+    triggerToast(
+      `Make-Up Shift Request ${newRequest.id} submitted for ${payload.proposedDate} at ${site.name}.`
+    );
+  };
+
+  // Proctor / Admin: Approve or Decline Student Make-Up Shift Request
+  const handleReviewMakeUpShift = (requestId: string, decision: 'Approved' | 'Declined') => {
+    if (!currentUser) return;
+    const target = makeUpRequests.find((m) => m.id === requestId);
+    if (!target) return;
+    const reviewedAt = new Date().toLocaleString() + ' EST';
+
+    setMakeUpRequests((prev) =>
+      prev.map((m) =>
+        m.id === requestId
+          ? {
+              ...m,
+              status: decision,
+              reviewedBy: currentUser.name,
+              reviewedAt,
+            }
+          : m
+      )
+    );
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      decision === 'Approved' ? 'MAKEUP_SHIFT_APPROVED' : 'MAKEUP_SHIFT_DECLINED',
+      `${target.id} · ${target.studentName} (${target.proposedDate})`,
+      `${decision} make-up shift at ${target.proposedSiteName} (${target.proposedShiftStart}–${target.proposedShiftEnd}) for ${target.deficitHours}h deficit (${target.sourceFlag}).`
+    );
+    triggerToast(
+      `Make-up shift ${target.id} for ${target.studentName} marked ${decision}.`,
+      decision === 'Approved' ? 'success' : 'error'
+    );
+  };
+
+  const handleAuditReportGenerated = (reportTitle: string, scopeSummary: string) => {
+    if (!currentUser) return;
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PDF_REPORT_GENERATED',
+      reportTitle,
+      `Generated printable compliance report (${scopeSummary}).`
+    );
+    triggerToast(`Prepared "${reportTitle}" for print / PDF export.`);
+  };
+
+  // Bedside QR Fast-Pass Proctor PIN Sign-Off
+  const handleQrFastPassVerify = (logId: string, token: string, pin: string): boolean => {
+    if (pin.trim() !== LEAD_PROCTOR_FASTPASS_PIN) {
+      return false;
+    }
+    const target = logs.find((l) => l.id === logId);
+    if (!target) return false;
+    const verifiedAt = new Date().toLocaleString() + ' EST';
+    const leadProctorName = 'Marcus Vance, BSRS, R.T.(R)(CT)';
+
+    setLogs((prev) =>
+      prev.map((item) =>
+        item.id === logId
+          ? {
+              ...item,
+              status: 'Verified',
+              proctorId: 'PRC-109',
+              proctorName: leadProctorName,
+              competencyLevel: '4 - Independent & Consistent (Bedside QR Fast-Pass)',
+              proctorNotes: `Verified bedside via QR Fast-Pass token ${token} with Lead Proctor PIN.`,
+              proctorAttested: true,
+              proctorAttestTime: verifiedAt,
+              isNewNotification: false,
+            }
+          : item
+      )
+    );
+
+    appendAudit(
+      leadProctorName,
+      'Proctor',
+      'QR_FASTPASS_SIGN_OFF',
+      `${target.id} (${target.procedureName})`,
+      `Bedside QR Fast-Pass verified with token ${token} & Lead Proctor PIN for ${target.studentName} at ${target.siteName}. Record LOCKED.`
+    );
+    triggerToast(`Bedside QR Fast-Pass verified & locked ${target.procedureName} (${token}).`);
+    return true;
+  };
+
+  // Student Practice / Assisted Clinical Case Log
+  const handleAddPracticeCase = (payload: {
+    examPerformed: string;
+    region: string;
+    siteName: string;
+    date: string;
+    studentRole: PracticeCaseRole;
+    learningTakeaways: string;
+  }) => {
+    if (!currentUser) return;
+    const entry: PracticeCaseEntry = {
+      id: `PRAC-${200 + practiceCases.length + 1}`,
+      studentId: DEMO_USERS.student.id,
+      studentName: DEMO_USERS.student.name,
+      ...payload,
+    };
+    setPracticeCases((prev) => [entry, ...prev]);
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'PRACTICE_CASE_LOGGED',
+      `${entry.id} (${entry.examPerformed})`,
+      `Role: ${entry.studentRole} | Site: ${entry.siteName} | Date: ${entry.date}`
+    );
+    triggerToast(`Practice case "${entry.examPerformed}" added to your clinical volume log.`);
+  };
+
+  // Student Radiation Dosimetry (TLD / Luxel Badge) & Automatic ALARA Level I Flag
+  const handleAddDosimetryReading = (payload: {
+    quarter: string;
+    badgeSerial: string;
+    recordedDate: string;
+    deepMrem: number;
+    lensMrem: number;
+    shallowMrem: number;
+    siteName: string;
+  }) => {
+    if (!currentUser) return;
+    const alaraLevel1Flag = payload.deepMrem >= ALARA_LEVEL_1_THRESHOLD_MREM;
+    const entry: DosimetryReading = {
+      id: `TLD-${300 + dosimetryReadings.length + 1}`,
+      studentId: DEMO_USERS.student.id,
+      studentName: DEMO_USERS.student.name,
+      cohort: DEMO_USERS.student.cohort || 'Class of 2027',
+      ...payload,
+      alaraLevel1Flag,
+    };
+    setDosimetryReadings((prev) => [entry, ...prev]);
+
+    if (alaraLevel1Flag) {
+      appendAudit(
+        currentUser.name,
+        'Student',
+        'ALARA_LEVEL_1_NOTICE',
+        `${entry.id} (${entry.quarter} · ${entry.deepMrem} mrem)`,
+        `ALARA Level I Alert (>125 mrem): Quarterly deep dose of ${entry.deepMrem} mrem (Lens ${entry.lensMrem}, Shallow ${entry.shallowMrem}) on badge ${entry.badgeSerial} at ${entry.siteName}. Surfaced to Admin Oversight.`
+      );
+      triggerToast(
+        `ALARA Level I Alert (>125 mrem): ${entry.deepMrem} mrem recorded for ${entry.quarter}. Admin & RSO notified.`,
+        'error'
+      );
+    } else {
+      appendAudit(
+        currentUser.name,
+        'Student',
+        'DOSIMETRY_READING_LOGGED',
+        `${entry.id} (${entry.quarter})`,
+        `Badge ${entry.badgeSerial}: Deep ${entry.deepMrem} mrem, Lens ${entry.lensMrem} mrem, Shallow ${entry.shallowMrem} mrem (Within ALARA limits).`
+      );
+      triggerToast(`Quarterly Luxel dosimetry reading (${entry.quarter}) saved.`);
+    }
+  };
+
+  // Student Clinical Onboarding & Immunization Wallet
+  const handleAddOnboardingCredential = (payload: {
+    category: OnboardingCredential['category'];
+    title: string;
+    providerOrSite: string;
+    completedDate: string;
+    expirationDate: string;
+    credentialRef: string;
+  }) => {
+    if (!currentUser) return;
+    const entry: OnboardingCredential = {
+      id: `ONB-${400 + onboardingCredentials.length + 1}`,
+      studentId: DEMO_USERS.student.id,
+      ...payload,
+    };
+    setOnboardingCredentials((prev) => [entry, ...prev]);
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'ONBOARDING_CREDENTIAL_SAVED',
+      `${entry.id} (${entry.title})`,
+      `Category: ${entry.category} | Provider/Site: ${entry.providerOrSite} | Expires: ${entry.expirationDate}`
+    );
+    triggerToast(`Onboarding credential "${entry.title}" saved to your compliance wallet.`);
+  };
+
+  // Admin Remediation Action Plans
+  const handleCreateRemediationPlan = (payload: {
+    studentId: string;
+    triggerMetric: string;
+    coachingSteps: string;
+    targetCompletionDate: string;
+  }) => {
+    if (!currentUser) return;
+    const student = students.find((s) => s.id === payload.studentId) || students[0];
+    if (!student) return;
+    const plan: RemediationPlan = {
+      id: `REM-${100 + remediationPlans.length + 1}`,
+      studentId: student.id,
+      studentName: student.name,
+      cohort: student.cohort,
+      triggerMetric: payload.triggerMetric,
+      coachingSteps: payload.coachingSteps,
+      targetCompletionDate: payload.targetCompletionDate,
+      status: 'Active',
+      createdDate: '2026-12-06',
+      createdBy: currentUser.name,
+    };
+    setRemediationPlans((prev) => [plan, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'REMEDIATION_PLAN_CREATED',
+      `${plan.id} · ${student.name} (${student.id})`,
+      `Trigger: ${plan.triggerMetric} | Target: ${plan.targetCompletionDate} | Coaching: "${plan.coachingSteps.slice(
+        0,
+        80
+      )}"`
+    );
+    triggerToast(`Clinical Improvement Plan opened for ${student.name}.`);
+  };
+
+  const handleUpdateRemediationStatus = (planId: string, status: RemediationPlan['status']) => {
+    if (!currentUser) return;
+    const target = remediationPlans.find((p) => p.id === planId);
+    if (!target) return;
+    setRemediationPlans((prev) => prev.map((p) => (p.id === planId ? { ...p, status } : p)));
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'REMEDIATION_PLAN_UPDATED',
+      `${target.id} · ${target.studentName}`,
+      `Status changed from ${target.status} to ${status}.`
+    );
+    triggerToast(`Remediation plan ${target.id} marked as ${status}.`);
+  };
+
+  // Admin: Create Student (+ optional initial geofenced rotation assignment with date range)
+  const handleCreateStudent = (payload: {
+    name: string;
+    email: string;
+    cohort: string;
+    standing: StudentProfile['standing'];
+    assignedSiteId: string;
+    assignedProctorId: string;
+    createRotation: boolean;
+    assignedDays: Weekday[];
+    shiftStart: string;
+    shiftEnd: string;
+    startDate: string;
+    endDate: string;
+  }) => {
+    if (!currentUser) return;
+    const site = clinicalSites.find((s) => s.id === payload.assignedSiteId) || clinicalSites[0];
+    const proctor = proctors.find((p) => p.id === payload.assignedProctorId) || proctors[0];
+    if (!site || !proctor) {
+      triggerToast('A valid clinical site and proctor are required to enroll a student.', 'error');
+      return;
+    }
+
+    const nextNum = 4 + students.length + 1;
+    const newStudent: StudentProfile = {
+      id: `STU-2027-${String(nextNum).padStart(2, '0')}`,
+      name: payload.name,
+      email: payload.email,
+      cohort: payload.cohort,
+      assignedSiteId: site.id,
+      assignedSite: site.name,
+      assignedProctorId: proctor.id,
+      standing: payload.standing,
+    };
+
+    setStudents((prev) => [newStudent, ...prev]);
+
+    let autoSurveyed = false;
+    if (payload.createRotation && payload.assignedDays.length > 0) {
+      const newRotation: SiteRotationAssignment = {
+        id: `ROT-${201 + rotationAssignments.length}`,
+        studentId: newStudent.id,
+        studentName: newStudent.name,
+        cohort: newStudent.cohort,
+        proctorId: proctor.id,
+        proctorName: proctor.name,
+        siteId: site.id,
+        siteName: site.name,
+        assignedDays: payload.assignedDays,
+        shiftStart: payload.shiftStart,
+        shiftEnd: payload.shiftEnd,
+        startDate: payload.startDate,
+        endDate: payload.endDate,
+        active: true,
+      };
+      setRotationAssignments((prev) => [newRotation, ...prev]);
+      autoSurveyed = ensureEndOfRotationSurvey(newStudent, site, payload.endDate);
+    }
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'STUDENT_CREATED',
+      `${newStudent.name} (${newStudent.id})`,
+      `Cohort: ${newStudent.cohort} | Standing: ${newStudent.standing} | Site: ${site.name} | Proctor: ${proctor.name}${
+        payload.createRotation
+          ? ` | Rotation: ${payload.startDate} → ${payload.endDate} · ${payload.assignedDays.join(', ')} (${payload.shiftStart}–${payload.shiftEnd})`
+          : ''
+      }${autoSurveyed ? ' | Auto-assigned End-of-Site Survey.' : ''}`
+    );
+    triggerToast(`Student ${newStudent.name} (${newStudent.id}) created and assigned to ${site.name}.`);
+  };
+
+  // Admin: Create Proctor (Staff Proctor multi-site OR Site Proctor single-site)
+  const handleCreateProctor = (payload: {
+    name: string;
+    email: string;
+    title: string;
+    role: ClinicalRoleCode;
+    assignedSiteId: string;
+    assignedSiteIds: string[];
+    shift: string;
+    assignStudentIds: string[];
+  }) => {
+    if (!currentUser) return;
+    const isStaff = payload.role === 'STAFF_PROCTOR';
+    const resolvedSiteIds = isStaff
+      ? payload.assignedSiteIds.length > 0
+        ? payload.assignedSiteIds
+        : [payload.assignedSiteId || clinicalSites[0]?.id].filter(Boolean)
+      : [payload.assignedSiteId || payload.assignedSiteIds[0] || clinicalSites[0]?.id].filter(
+          Boolean
+        );
+
+    const primarySite =
+      clinicalSites.find((s) => s.id === resolvedSiteIds[0]) || clinicalSites[0];
+    if (!primarySite) {
+      triggerToast('Select at least one valid clinical site for the new proctor.', 'error');
+      return;
+    }
+
+    const assignedSiteLabel =
+      resolvedSiteIds.length > 1
+        ? resolvedSiteIds
+            .map((id) => clinicalSites.find((s) => s.id === id)?.code || id)
+            .join(', ')
+        : primarySite.name;
+
+    const newProctor: ProctorProfile = {
+      id: `PRC-${109 + proctors.length + 1}`,
+      name: payload.name,
+      email: payload.email,
+      title: payload.title,
+      role: payload.role,
+      assignedSiteId: primarySite.id,
+      assignedSiteIds: resolvedSiteIds,
+      assignedSite: assignedSiteLabel,
+      shift: payload.shift,
+    };
+
+    setProctors((prev) => [newProctor, ...prev]);
+
+    if (payload.assignStudentIds.length > 0) {
+      setStudents((prev) =>
+        prev.map((s) =>
+          payload.assignStudentIds.includes(s.id)
+            ? { ...s, assignedProctorId: newProctor.id }
+            : s
+        )
+      );
+      setRotationAssignments((prev) =>
+        prev.map((r) =>
+          payload.assignStudentIds.includes(r.studentId)
+            ? { ...r, proctorId: newProctor.id, proctorName: newProctor.name }
+            : r
+        )
+      );
+    }
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PROCTOR_CREATED',
+      `${newProctor.name} (${newProctor.id})`,
+      `Role: ${payload.role} | Title: ${newProctor.title} | Site(s): ${assignedSiteLabel} | Shift: ${newProctor.shift}${
+        payload.assignStudentIds.length > 0
+          ? ` | Assigned ${payload.assignStudentIds.length} Student(s): ${payload.assignStudentIds.join(', ')}`
+          : ''
+      }`
+    );
+    triggerToast(`Proctor ${newProctor.name} (${newProctor.id}) created (${assignedSiteLabel}).`);
+  };
+
+  // Admin: Create Clinical Site (Street Address + Geofence in Feet — App Configuration → Sites)
+  const handleCreateSite = (payload: {
+    name: string;
+    code: string;
+    type: string;
+    address: string;
+    geofenceRadiusFeet: number;
+    studentCapacity: number;
+  }) => {
+    if (!currentUser) return;
+    const derivedCode =
+      payload.code.trim().toUpperCase() ||
+      payload.name
+        .replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 6)
+        .toUpperCase() ||
+      `SITE${clinicalSites.length + 1}`;
+    const coords = resolveAddressToCoords(payload.address);
+    const radiusFeet = Math.max(100, Math.round(payload.geofenceRadiusFeet || 800));
+    const radiusMeters = feetToMeters(radiusFeet);
+
+    const newSite: ClinicalSite = {
+      id: `SITE-${derivedCode}-${clinicalSites.length + 1}`,
+      code: derivedCode,
+      name: payload.name.trim(),
+      address: payload.address.trim(),
+      type: payload.type,
+      lat: coords.lat,
+      lng: coords.lng,
+      geofenceRadiusMeters: radiusMeters,
+      geofenceRadiusFeet: radiusFeet,
+      requiresSiteProctor: true,
+      studentCapacity: Math.max(1, payload.studentCapacity || 4),
+      tags: ['Inpatient'],
+      competencyStrengths: ['General Radiography'],
+      distanceMiles: 5.0,
+      contractEnd: '2027-12-31',
+      terminationNoticeDays: 60,
+      terminationRules: 'Standard 60-day written notice prior to semester start.',
+      studentRequirements: ['Current BLS / CPR', 'NYS Immunization Clearance', 'Hospital ID Badge'],
+    };
+
+    setClinicalSites((prev) => [newSite, ...prev]);
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'CLINICAL_SITE_CREATED',
+      `${newSite.name} (${newSite.code})`,
+      `Address: ${newSite.address} | Geofence: ${radiusFeet} ft | Student Cap: ${newSite.studentCapacity} | Type: ${newSite.type}`
+    );
+    triggerToast(`Clinical site "${newSite.name}" (${newSite.code}) created (${radiusFeet} ft geofence).`);
+  };
+
+  // Admin: Assign / Reassign Student to Clinical Site, Lead Proctor & Rotation Date Range
+  const handleAssignStudentRole = (payload: {
+    studentId: string;
+    assignedSiteId: string;
+    assignedProctorId: string;
+    syncRotation: boolean;
+    assignedDays?: Weekday[];
+    shiftStart?: string;
+    shiftEnd?: string;
+    startDate?: string;
+    endDate?: string;
+  }) => {
+    if (!currentUser) return;
+    const student = students.find((s) => s.id === payload.studentId);
+    const site = clinicalSites.find((s) => s.id === payload.assignedSiteId);
+    const proctor = proctors.find((p) => p.id === payload.assignedProctorId);
+    if (!student || !site || !proctor) {
+      triggerToast('Select a valid student, clinical site, and lead proctor.', 'error');
+      return;
+    }
+
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === student.id
+          ? {
+              ...s,
+              assignedSiteId: site.id,
+              assignedSite: site.name,
+              assignedProctorId: proctor.id,
+            }
+          : s
+      )
+    );
+
+    let autoSurveyed = false;
+    if (payload.syncRotation) {
+      const existing = rotationAssignments.find((a) => a.studentId === student.id);
+      const resolvedStart = payload.startDate || existing?.startDate || '2026-11-02';
+      const resolvedEnd = payload.endDate || existing?.endDate || '2026-12-18';
+      if (existing) {
+        setRotationAssignments((prev) =>
+          prev.map((a) =>
+            a.studentId === student.id
+              ? {
+                  ...a,
+                  siteId: site.id,
+                  siteName: site.name,
+                  proctorId: proctor.id,
+                  proctorName: proctor.name,
+                  ...(payload.assignedDays && payload.assignedDays.length > 0
+                    ? { assignedDays: payload.assignedDays }
+                    : {}),
+                  ...(payload.shiftStart ? { shiftStart: payload.shiftStart } : {}),
+                  ...(payload.shiftEnd ? { shiftEnd: payload.shiftEnd } : {}),
+                  startDate: resolvedStart,
+                  endDate: resolvedEnd,
+                  active: true,
+                }
+              : a
+          )
+        );
+      } else {
+        const created: SiteRotationAssignment = {
+          id: `ROT-${201 + rotationAssignments.length}`,
+          studentId: student.id,
+          studentName: student.name,
+          cohort: student.cohort,
+          proctorId: proctor.id,
+          proctorName: proctor.name,
+          siteId: site.id,
+          siteName: site.name,
+          assignedDays:
+            payload.assignedDays && payload.assignedDays.length > 0
+              ? payload.assignedDays
+              : ['Mon', 'Wed', 'Fri'],
+          shiftStart: payload.shiftStart || '07:00',
+          shiftEnd: payload.shiftEnd || '15:30',
+          startDate: resolvedStart,
+          endDate: resolvedEnd,
+          active: true,
+        };
+        setRotationAssignments((prev) => [created, ...prev]);
+      }
+      autoSurveyed = ensureEndOfRotationSurvey(student, site, resolvedEnd);
+    }
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'STUDENT_ROLE_ASSIGNED',
+      `${student.name} (${student.id}) → ${site.name}`,
+      `Assigned Site: ${site.name} | Lead Proctor: ${proctor.name} (${proctor.id})${
+        payload.startDate && payload.endDate
+          ? ` | Dates: ${payload.startDate} → ${payload.endDate}`
+          : ''
+      }${payload.syncRotation ? ' | Rotation schedule synced.' : ''}${
+        autoSurveyed ? ' | Auto-assigned End-of-Site Survey.' : ''
+      }`
+    );
+    triggerToast(
+      `Assigned ${student.name} to ${site.name} under ${proctor.name.split(',')[0]}.${
+        autoSurveyed ? ' End-of-site survey auto-assigned.' : ''
+      }`
+    );
+  };
+
+  // Admin: Assign / Reassign Proctor to Clinical Site(s) (Multi-site for Staff Proctor, 1 site for Site Proctor)
+  const handleAssignProctorSite = (payload: {
+    proctorId: string;
+    role?: ClinicalRoleCode;
+    assignedSiteId: string;
+    assignedSiteIds?: string[];
+    shift: string;
+    assignedStudentIds?: string[];
+  }) => {
+    if (!currentUser) return;
+    const proctor = proctors.find((p) => p.id === payload.proctorId);
+    if (!proctor) {
+      triggerToast('Select a valid proctor.', 'error');
+      return;
+    }
+
+    const effectiveRole = payload.role || proctor.role || 'SITE_PROCTOR';
+    const isStaff = effectiveRole === 'STAFF_PROCTOR';
+    const resolvedSiteIds = isStaff
+      ? payload.assignedSiteIds && payload.assignedSiteIds.length > 0
+        ? payload.assignedSiteIds
+        : [payload.assignedSiteId || proctor.assignedSiteId].filter(Boolean)
+      : [payload.assignedSiteId || payload.assignedSiteIds?.[0] || proctor.assignedSiteId].filter(
+          Boolean
+        );
+
+    const primarySite = clinicalSites.find((s) => s.id === resolvedSiteIds[0]);
+    if (!primarySite) {
+      triggerToast('Select at least one valid clinical site.', 'error');
+      return;
+    }
+
+    const assignedSiteLabel =
+      resolvedSiteIds.length > 1
+        ? resolvedSiteIds
+            .map((id) => clinicalSites.find((s) => s.id === id)?.code || id)
+            .join(', ')
+        : primarySite.name;
+
+    setProctors((prev) =>
+      prev.map((p) =>
+        p.id === proctor.id
+          ? {
+              ...p,
+              role: effectiveRole,
+              assignedSiteId: primarySite.id,
+              assignedSiteIds: resolvedSiteIds,
+              assignedSite: assignedSiteLabel,
+              shift: payload.shift || p.shift,
+            }
+          : p
+      )
+    );
+
+    if (payload.assignedStudentIds !== undefined) {
+      const selectedIds = payload.assignedStudentIds;
+      setStudents((prev) =>
+        prev.map((s) => {
+          if (selectedIds.includes(s.id)) {
+            return { ...s, assignedProctorId: proctor.id };
+          }
+          if (s.assignedProctorId === proctor.id) {
+            return { ...s, assignedProctorId: '' };
+          }
+          return s;
+        })
+      );
+      setRotationAssignments((prev) =>
+        prev.map((r) => {
+          if (selectedIds.includes(r.studentId)) {
+            return { ...r, proctorId: proctor.id, proctorName: proctor.name };
+          }
+          if (r.proctorId === proctor.id) {
+            return { ...r, proctorId: '', proctorName: 'Unassigned' };
+          }
+          return r;
+        })
+      );
+    }
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PROCTOR_SITE_ASSIGNED',
+      `${proctor.name} (${proctor.id}) → ${assignedSiteLabel}`,
+      `Role: ${effectiveRole} | Assigned Site(s): ${assignedSiteLabel} | Shift: ${
+        payload.shift || proctor.shift
+      }${
+        payload.assignedStudentIds !== undefined
+          ? ` | Supervising ${payload.assignedStudentIds.length} selected student(s)`
+          : ''
+      }`
+    );
+    triggerToast(`Assigned ${proctor.name.split(',')[0]} to ${assignedSiteLabel}.`);
+  };
+
+  // Admin: Edit Student Profile, Assignments & Rotation Date Range
+  const handleUpdateStudent = (payload: {
+    id: string;
+    name: string;
+    email: string;
+    cohort: string;
+    standing: StudentProfile['standing'];
+    assignedSiteId: string;
+    assignedProctorId: string;
+    syncRotation: boolean;
+    assignedDays: Weekday[];
+    shiftStart: string;
+    shiftEnd: string;
+    startDate: string;
+    endDate: string;
+  }) => {
+    if (!currentUser) return;
+    const site = clinicalSites.find((s) => s.id === payload.assignedSiteId);
+    const proctor = proctors.find((p) => p.id === payload.assignedProctorId);
+    const resolvedSiteId = site?.id || '';
+    const resolvedSiteName = site?.name || 'Unassigned';
+    const resolvedProctorId = proctor?.id || '';
+    const resolvedProctorName = proctor?.name || 'Unassigned';
+
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === payload.id
+          ? {
+              ...s,
+              name: payload.name,
+              email: payload.email,
+              cohort: payload.cohort,
+              standing: payload.standing,
+              assignedSiteId: resolvedSiteId,
+              assignedSite: resolvedSiteName,
+              assignedProctorId: resolvedProctorId,
+            }
+          : s
+      )
+    );
+
+    setLogs((prev) =>
+      prev.map((l) => (l.studentId === payload.id ? { ...l, studentName: payload.name } : l))
+    );
+    setAssessments((prev) =>
+      prev.map((a) => (a.studentId === payload.id ? { ...a, studentName: payload.name } : a))
+    );
+    setRemediationPlans((prev) =>
+      prev.map((p) =>
+        p.studentId === payload.id
+          ? { ...p, studentName: payload.name, cohort: payload.cohort }
+          : p
+      )
+    );
+    setDosimetryReadings((prev) =>
+      prev.map((d) =>
+        d.studentId === payload.id
+          ? { ...d, studentName: payload.name, cohort: payload.cohort }
+          : d
+      )
+    );
+    setAttendanceRecords((prev) =>
+      prev.map((r) =>
+        r.studentId === payload.id
+          ? { ...r, studentName: payload.name, cohort: payload.cohort }
+          : r
+      )
+    );
+
+    let autoSurveyed = false;
+    if (payload.syncRotation && site) {
+      const existing = rotationAssignments.find((a) => a.studentId === payload.id);
+      if (existing) {
+        setRotationAssignments((prev) =>
+          prev.map((a) =>
+            a.studentId === payload.id
+              ? {
+                  ...a,
+                  studentName: payload.name,
+                  cohort: payload.cohort,
+                  siteId: site.id,
+                  siteName: site.name,
+                  proctorId: resolvedProctorId,
+                  proctorName: resolvedProctorName,
+                  assignedDays: payload.assignedDays.length > 0 ? payload.assignedDays : a.assignedDays,
+                  shiftStart: payload.shiftStart || a.shiftStart,
+                  shiftEnd: payload.shiftEnd || a.shiftEnd,
+                  startDate: payload.startDate || a.startDate,
+                  endDate: payload.endDate || a.endDate,
+                  active: true,
+                }
+              : a
+          )
+        );
+      } else {
+        const created: SiteRotationAssignment = {
+          id: `ROT-${201 + rotationAssignments.length}`,
+          studentId: payload.id,
+          studentName: payload.name,
+          cohort: payload.cohort,
+          proctorId: resolvedProctorId,
+          proctorName: resolvedProctorName,
+          siteId: site.id,
+          siteName: site.name,
+          assignedDays: payload.assignedDays.length > 0 ? payload.assignedDays : ['Mon', 'Wed', 'Fri'],
+          shiftStart: payload.shiftStart || '07:30',
+          shiftEnd: payload.shiftEnd || '16:00',
+          startDate: payload.startDate || '2026-11-02',
+          endDate: payload.endDate || '2026-12-18',
+          active: true,
+        };
+        setRotationAssignments((prev) => [created, ...prev]);
+      }
+      const updatedStudent = students.find((s) => s.id === payload.id);
+      if (updatedStudent) {
+        autoSurveyed = ensureEndOfRotationSurvey(
+          { ...updatedStudent, name: payload.name },
+          site,
+          payload.endDate
+        );
+      }
+    } else {
+      setRotationAssignments((prev) =>
+        prev.map((a) =>
+          a.studentId === payload.id
+            ? { ...a, studentName: payload.name, cohort: payload.cohort }
+            : a
+        )
+      );
+    }
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'STUDENT_UPDATED',
+      `${payload.name} (${payload.id})`,
+      `Cohort: ${payload.cohort} | Standing: ${payload.standing} | Site: ${resolvedSiteName} | Dates: ${payload.startDate} → ${payload.endDate} | Proctor: ${resolvedProctorName}${
+        autoSurveyed ? ' | Auto-assigned End-of-Site Survey.' : ''
+      }`
+    );
+    triggerToast(
+      `Updated student ${payload.name} (${payload.id}).${
+        autoSurveyed ? ' End-of-site survey auto-assigned.' : ''
+      }`
+    );
+  };
+
+  // Admin: Edit Proctor Profile, Role, Site(s) & Supervised Students
+  const handleUpdateProctor = (payload: {
+    id: string;
+    name: string;
+    email: string;
+    title: string;
+    role: ClinicalRoleCode;
+    assignedSiteId: string;
+    assignedSiteIds: string[];
+    shift: string;
+    assignStudentIds: string[];
+  }) => {
+    if (!currentUser) return;
+    const isStaff = payload.role === 'STAFF_PROCTOR';
+    const resolvedSiteIds = isStaff
+      ? payload.assignedSiteIds.length > 0
+        ? payload.assignedSiteIds
+        : [payload.assignedSiteId].filter(Boolean)
+      : [payload.assignedSiteId || payload.assignedSiteIds[0]].filter(Boolean);
+
+    const primarySite = clinicalSites.find((s) => s.id === resolvedSiteIds[0]);
+    const resolvedSiteId = primarySite?.id || '';
+    const resolvedSiteName =
+      resolvedSiteIds.length > 1
+        ? resolvedSiteIds
+            .map((id) => clinicalSites.find((s) => s.id === id)?.code || id)
+            .join(', ')
+        : primarySite?.name || 'Unassigned';
+
+    setProctors((prev) =>
+      prev.map((p) =>
+        p.id === payload.id
+          ? {
+              ...p,
+              name: payload.name,
+              email: payload.email,
+              title: payload.title,
+              role: payload.role,
+              assignedSiteId: resolvedSiteId,
+              assignedSiteIds: resolvedSiteIds,
+              assignedSite: resolvedSiteName,
+              shift: payload.shift,
+            }
+          : p
+      )
+    );
+
+    setStudents((prev) =>
+      prev.map((s) => {
+        if (payload.assignStudentIds.includes(s.id)) {
+          return { ...s, assignedProctorId: payload.id };
+        }
+        if (s.assignedProctorId === payload.id) {
+          return { ...s, assignedProctorId: '' };
+        }
+        return s;
+      })
+    );
+
+    setRotationAssignments((prev) =>
+      prev.map((r) => {
+        if (payload.assignStudentIds.includes(r.studentId)) {
+          return { ...r, proctorId: payload.id, proctorName: payload.name };
+        }
+        if (r.proctorId === payload.id) {
+          return { ...r, proctorId: '', proctorName: 'Unassigned' };
+        }
+        return r;
+      })
+    );
+
+    setLogs((prev) =>
+      prev.map((l) => (l.proctorId === payload.id ? { ...l, proctorName: payload.name } : l))
+    );
+    setAttendanceRecords((prev) =>
+      prev.map((r) => (r.proctorId === payload.id ? { ...r, proctorName: payload.name } : r))
+    );
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PROCTOR_UPDATED',
+      `${payload.name} (${payload.id})`,
+      `Role: ${payload.role} | Title: ${payload.title} | Site(s): ${resolvedSiteName} | Shift: ${payload.shift} | Supervising ${payload.assignStudentIds.length} student(s)`
+    );
+    triggerToast(`Updated proctor ${payload.name} (${payload.id}).`);
+  };
+
+  // Admin: Edit Clinical Site (Street Address + Geofence in Feet — App Configuration → Sites)
+  const handleUpdateSite = (payload: {
+    id: string;
+    name: string;
+    code: string;
+    type: string;
+    address: string;
+    geofenceRadiusFeet: number;
+    studentCapacity: number;
+  }) => {
+    if (!currentUser) return;
+    const coords = resolveAddressToCoords(payload.address);
+    const radiusFeet = Math.max(100, Math.round(payload.geofenceRadiusFeet || 800));
+    const radiusMeters = feetToMeters(radiusFeet);
+    const cleanCode = payload.code.trim().toUpperCase();
+
+    setClinicalSites((prev) =>
+      prev.map((site) =>
+        site.id === payload.id
+          ? {
+              ...site,
+              name: payload.name.trim(),
+              code: cleanCode || site.code,
+              type: payload.type,
+              address: payload.address.trim(),
+              lat: coords.lat,
+              lng: coords.lng,
+              geofenceRadiusFeet: radiusFeet,
+              geofenceRadiusMeters: radiusMeters,
+              studentCapacity: Math.max(1, payload.studentCapacity || site.studentCapacity || 4),
+            }
+          : site
+      )
+    );
+
+    setStudents((prev) =>
+      prev.map((s) => (s.assignedSiteId === payload.id ? { ...s, assignedSite: payload.name.trim() } : s))
+    );
+    setRotationAssignments((prev) =>
+      prev.map((r) => (r.siteId === payload.id ? { ...r, siteName: payload.name.trim() } : r))
+    );
+    setLogs((prev) =>
+      prev.map((l) => (l.siteId === payload.id ? { ...l, siteName: payload.name.trim() } : l))
+    );
+    setAttendanceRecords((prev) =>
+      prev.map((r) => (r.siteId === payload.id ? { ...r, siteName: payload.name.trim() } : r))
+    );
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'CLINICAL_SITE_UPDATED',
+      `${payload.name.trim()} (${cleanCode})`,
+      `Address: ${payload.address.trim()} | Geofence: ${radiusFeet} ft | Student Cap: ${payload.studentCapacity} | Type: ${payload.type}`
+    );
+    triggerToast(`Updated clinical site "${payload.name.trim()}" (${radiusFeet} ft geofence).`);
+  };
+
+  // ==========================================================================
+  // NEW ADDITIVE CLINICAL SCHEDULING, ABSENCE, SURVEYS & COMMS HANDLERS
+  // ==========================================================================
+
+  // Student: Report "Unable to Attend" -> Sync Calendar + Proctor Alert + Email Rule + Missed Shift (Hour Bank / Make-Up)
+  const handleConfirmStudentAbsence = (eventId: string, reason: string, notes: string) => {
+    if (!currentUser) return;
+    const ev = scheduleEvents.find((item) => item.id === eventId);
+    if (!ev) return;
+
+    const studentId = DEMO_USERS.student.id;
+    const studentName = DEMO_USERS.student.name;
+    const studentShort = DEMO_USERS.student.shortName || 'Maya L.';
+    const reportedAt = new Date().toLocaleString() + ' EST';
+
+    // 1. Mark absent on rotation schedule event
+    setScheduleEvents((prev) =>
+      prev.map((item) => {
+        if (item.id !== eventId) return item;
+        const alreadyAbsent = (item.absentStudents || []).some((a) => a.studentId === studentId);
+        if (alreadyAbsent) return item;
+        return {
+          ...item,
+          absentStudents: [
+            ...(item.absentStudents || []),
+            {
+              studentId,
+              shortName: studentShort,
+              reason: notes ? `${reason} — ${notes}` : reason,
+              reportedAt,
+            },
+          ],
+        };
+      })
+    );
+
+    // 2. Push immediate unread Proctor in-app alert banner
+    setProctorInAppAlerts((prev) => [
+      {
+        id: `PN-${Date.now()}`,
+        type: 'absence',
+        title: `Student Absence: ${studentShort} (${ev.siteCode})`,
+        detail: `${studentName} reported Unable to Attend ${ev.dayLabel} (${ev.shiftTime}) at ${ev.siteCode}. Reason: ${reason}${
+          notes ? ` — ${notes}` : ''
+        }.`,
+        siteCode: ev.siteCode,
+        time: 'Just now',
+        unread: true,
+      },
+      ...prev,
+    ]);
+
+    // 3. Auto-dispatch STUDENT_ABSENCE_ALERT email per Admin rules
+    const recipient = ev.proctorName
+      ? `${ev.proctorName} & Program Admin`
+      : `Site ${ev.siteCode} Proctors & Program Admin`;
+    setDispatchedEmails((prev) => [
+      {
+        id: `EML-${Date.now()}`,
+        templateCode: 'STUDENT_ABSENCE_ALERT',
+        recipient,
+        subject: `Absence Notice: ${studentShort} unable to attend ${ev.siteCode} (${ev.dayLabel})`,
+        bodyPreview: `${studentName} reported Unable to Attend for ${ev.dayLabel} (${ev.shiftTime}). Reason: ${reason}. Logged to Clinical Hour Bank for Make-Up Shift scheduling.`,
+        sentAt: reportedAt,
+        triggerSource: 'Auto-Rule',
+        deliveryStatus: 'Delivered',
+        deliveredAt: reportedAt,
+      },
+      ...prev,
+    ]);
+
+    // 4. Sync to Attendance Records as a Missed Shift -> updates Clinical Hour Bank Deficit & enables "Request Make-Up Shift"
+    const [startRaw, endRaw] = ev.shiftTime.split(/[–-]/).map((s) => s.trim());
+    const scheduledStart = startRaw && /^\d{2}:\d{2}$/.test(startRaw) ? startRaw : '07:00';
+    const scheduledEnd = endRaw && /^\d{2}:\d{2}$/.test(endRaw) ? endRaw : '15:30';
+    const weekdayMatch = ev.dayLabel.match(/^(Mon|Tue|Wed|Thu|Fri)/);
+    const dayOfWeek = (weekdayMatch ? weekdayMatch[1] : 'Mon') as Weekday;
+    const siteMeta = clinicalSites.find((s) => s.id === ev.siteId || s.code === ev.siteCode);
+
+    const missedShift: ShiftAttendanceRecord = {
+      id: `ATT-${501 + attendanceRecords.length}`,
+      assignmentId: rotationAssignments.find((a) => a.studentId === studentId)?.id || 'ROT-201',
+      studentId,
+      studentName,
+      cohort: DEMO_USERS.student.cohort || 'Class of 2027 - Cohort A',
+      proctorId: ev.proctorId || DEMO_USERS.student.assignedProctorId || 'PRC-109',
+      proctorName: ev.proctorName || 'Marcus Vance, BSRS, R.T.(R)(CT)',
+      siteId: siteMeta?.id || ev.siteId,
+      siteName: siteMeta?.name || ev.siteName,
+      date: ev.date,
+      dayOfWeek,
+      scheduledStart,
+      scheduledEnd,
+      checkInTime: null,
+      checkOutTime: null,
+      checkInLat: null,
+      checkInLng: null,
+      checkInDistanceMeters: null,
+      checkOutDistanceMeters: null,
+      gpsStatus: 'No Check-In',
+      gpsSource: 'Simulated Onsite',
+      flags: ['Missed Assigned Day'],
+      status: 'Missed',
+      proctorVerified: false,
+      proctorVerifiedBy: '',
+      proctorVerifiedAt: '',
+    };
+    setAttendanceRecords((prev) => [missedShift, ...prev]);
+
+    // 5. Append to immutable System Audit Trail
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'STUDENT_ABSENCE_REPORTED',
+      `${ev.siteCode} · ${ev.dayLabel}`,
+      `Reason: ${reason}${notes ? ` (${notes})` : ''} | Proctor in-app alert sent | STUDENT_ABSENCE_ALERT email dispatched | Synced Missed Assigned Day (${missedShift.id}) to Clinical Hour Bank.`
+    );
+
+    triggerToast(
+      `Absence reported for ${ev.siteCode} (${ev.dayLabel}). Proctor alerted, email dispatched & deficit synced to your Clinical Hour Bank.`
+    );
+  };
+
+  // Student: Trigger "Unable to Attend" directly from the Check-In screen
+  const handleReportUnableToAttendFromCheckIn = () => {
+    const studentId = DEMO_USERS.student.id;
+    const studentAssignmentNow = rotationAssignments.find(
+      (a) => a.studentId === studentId && a.active
+    );
+    const matchingEvent =
+      scheduleEvents.find(
+        (ev) =>
+          ev.students.some((s) => s.id === studentId) &&
+          !(ev.absentStudents || []).some((a) => a.studentId === studentId)
+      ) || scheduleEvents.find((ev) => ev.students.some((s) => s.id === studentId));
+
+    if (matchingEvent) {
+      setAbsenceModalEvent(matchingEvent);
+      return;
+    }
+
+    const site =
+      clinicalSites.find((s) => s.id === studentAssignmentNow?.siteId) || clinicalSites[0];
+    if (!site) return;
+
+    const fallbackEvent: ScheduleEvent = {
+      id: `SCH-CHK-${Date.now()}`,
+      date: '2026-12-08',
+      dayLabel: 'Tue, Dec 8',
+      siteId: site.id,
+      siteCode: site.code,
+      siteName: site.name,
+      siteAddress: site.address,
+      shiftTime: studentAssignmentNow
+        ? `${studentAssignmentNow.shiftStart} – ${studentAssignmentNow.shiftEnd}`
+        : '07:00 – 15:30',
+      students: [
+        {
+          id: DEMO_USERS.student.id,
+          shortName: DEMO_USERS.student.shortName || 'Maya L.',
+          fullName: DEMO_USERS.student.name,
+        },
+      ],
+      proctorId: studentAssignmentNow?.proctorId || 'PRC-109',
+      proctorName: studentAssignmentNow?.proctorName || 'Marcus Vance, BSRS, R.T.(R)(CT)',
+      proctorShortName: studentAssignmentNow?.proctorName?.split(',')[0] || 'Marcus Vance',
+      proctorRole: 'SITE_PROCTOR',
+      status: 'Covered',
+      isAdHoc: false,
+    };
+    setScheduleEvents((prev) => [fallbackEvent, ...prev]);
+    setAbsenceModalEvent(fallbackEvent);
+  };
+
+  const formatAuditTimestamp = () => {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const hh = String(now.getHours()).padStart(2, '0');
+    const min = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss} EST`;
+  };
+
+  // Role-Scoped Notifications (Admin: All/Site/Cohort/Multi-Select; Proctor: Individual Only; Student: Receive & Reply Only)
+  const handleSendNotification = (payload: SendNotificationPayload) => {
+    if (!currentUser) return;
+    if (currentUser.role === 'Student') {
+      triggerToast('Students can reply to existing notifications but cannot create new notifications.', 'error');
+      return;
+    }
+
+    const senderRole = currentUser.role as 'Student' | 'Proctor' | 'Admin';
+    const resolvedScope =
+      senderRole === 'Proctor' ? 'individual' : payload.recipientScope || 'individual';
+    const sentAt = formatAuditTimestamp();
+
+    const created: ProctorInAppNotification = {
+      id: `PN-${Date.now()}`,
+      type: payload.type,
+      title: payload.title,
+      detail: payload.detail,
+      siteCode: payload.siteCode || 'ALL',
+      time: sentAt,
+      sentAt,
+      unread: true,
+      senderRole,
+      senderId: currentUser.id,
+      senderName: currentUser.name,
+      recipientRole: payload.recipientRole,
+      recipientId: payload.recipientId,
+      recipientLabel: payload.recipientLabel,
+      recipientScope: resolvedScope,
+      recipientIds: payload.recipientIds,
+      recipientCohort: payload.recipientCohort,
+      readByUserIds: {},
+      deletedByUserIds: {},
+      replies: [],
+    };
+    setProctorInAppAlerts((prev) => [created, ...prev]);
+
+    const scopeAuditDetail =
+      resolvedScope === 'multi'
+        ? `MULTI-SELECT (${payload.recipientIds?.length || 0} users)`
+        : resolvedScope === 'cohort'
+        ? `COHORT (${payload.recipientCohort || 'Selected Cohort'})`
+        : resolvedScope === 'site'
+        ? `SITE (${payload.siteCode || 'ALL'})`
+        : resolvedScope === 'all'
+        ? 'ALL USERS'
+        : `INDIVIDUAL (${payload.recipientLabel})`;
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'NOTIFICATION_SENT',
+      `${payload.title} → ${payload.recipientLabel}`,
+      `ID: ${created.id} | Sent: ${sentAt} | Scope: ${scopeAuditDetail} | Type: ${payload.type} | Message: "${payload.detail.slice(0, 90)}"`
+    );
+    triggerToast(`Notification sent to ${payload.recipientLabel}.`);
+  };
+
+  // Individual Notification Read/View (records view date in Audit Trail)
+  const handleMarkNotificationRead = (notificationId: string) => {
+    if (!currentUser) return;
+    const target = proctorInAppAlerts.find((n) => n.id === notificationId);
+    if (!target) return;
+    if (target.readByUserIds?.[currentUser.id]) return;
+
+    const viewedAt = formatAuditTimestamp();
+    setProctorInAppAlerts((prev) =>
+      prev.map((n) => {
+        if (n.id !== notificationId) return n;
+        const nextReadBy = { ...(n.readByUserIds || {}), [currentUser.id]: viewedAt };
+        const isDirectIndividual =
+          n.recipientScope === 'individual' && n.recipientId === currentUser.id;
+        return {
+          ...n,
+          readByUserIds: nextReadBy,
+          unread: isDirectIndividual ? false : n.unread,
+        };
+      })
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'NOTIFICATION_VIEWED',
+      `${target.title} (${target.id})`,
+      `Sent: ${target.sentAt || target.time} | Viewed: ${viewedAt} | Viewed By: ${currentUser.name} (${currentUser.role}) | Sender: ${target.senderName || target.senderRole || 'System'}`
+    );
+    triggerToast('Notification marked as read (view date logged to audit trail).');
+  };
+
+  // Individual Notification Reply (All Roles including Students)
+  const handleReplyNotification = (notificationId: string, body: string) => {
+    if (!currentUser) return;
+    const trimmed = body.trim();
+    if (!trimmed) return;
+    const target = proctorInAppAlerts.find((n) => n.id === notificationId);
+    if (!target) return;
+
+    const repliedAt = formatAuditTimestamp();
+    const reply: NotificationReply = {
+      id: `RPL-${Date.now()}`,
+      senderRole: currentUser.role as 'Student' | 'Proctor' | 'Admin',
+      senderId: currentUser.id,
+      senderName: currentUser.name,
+      body: trimmed,
+      sentAt: repliedAt,
+    };
+
+    setProctorInAppAlerts((prev) =>
+      prev.map((n) => {
+        if (n.id !== notificationId) return n;
+        return {
+          ...n,
+          unread: true,
+          // Keep replier marked as read, re-surface unread indicator for other participants
+          readByUserIds: { [currentUser.id]: repliedAt },
+          replies: [...(n.replies || []), reply],
+        };
+      })
+    );
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'NOTIFICATION_REPLY_SENT',
+      `Re: ${target.title} (${target.id})`,
+      `Original Sent: ${target.sentAt || target.time} | Reply Sent: ${repliedAt} | By: ${currentUser.name} (${currentUser.role}) | Reply: "${trimmed.slice(0, 90)}"`
+    );
+    triggerToast(`Reply sent on "${target.title}".`);
+  };
+
+  // Individual Notification Deletion (Soft-deletes from user's inbox; retains Send, View & Deletion dates in Audit Trail)
+  const handleDeleteNotification = (notificationId: string) => {
+    if (!currentUser) return;
+    const target = proctorInAppAlerts.find((n) => n.id === notificationId);
+    if (!target) return;
+
+    const deletedAt = formatAuditTimestamp();
+    const viewedAt = target.readByUserIds?.[currentUser.id] || 'Not Viewed';
+
+    setProctorInAppAlerts((prev) =>
+      prev.map((n) =>
+        n.id === notificationId
+          ? {
+              ...n,
+              deletedByUserIds: {
+                ...(n.deletedByUserIds || {}),
+                [currentUser.id]: deletedAt,
+              },
+            }
+          : n
+      )
+    );
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'NOTIFICATION_DELETED',
+      `${target.title} (${target.id})`,
+      `Sent: ${target.sentAt || target.time} | Viewed: ${viewedAt} | Deleted: ${deletedAt} | Deleted By: ${currentUser.name} (${currentUser.role}) | Record permanently retained in audit trail.`
+    );
+    triggerToast('Notification deleted. Send, view & deletion dates retained in Audit Trail.');
+  };
+
+  // Mark all visible in-app notifications read for current user
+  const handleMarkAllInAppAlertsRead = () => {
+    if (!currentUser) return;
+    const viewedAt = formatAuditTimestamp();
+    let markedCount = 0;
+
+    setProctorInAppAlerts((prev) =>
+      prev.map((a) => {
+        if (a.deletedByUserIds?.[currentUser.id]) return a;
+        const isSentByMe =
+          a.senderId === currentUser.id || (a.senderRole === currentUser.role && !a.senderId);
+        if (isSentByMe || a.readByUserIds?.[currentUser.id] || !a.unread) return a;
+        markedCount += 1;
+        return {
+          ...a,
+          readByUserIds: { ...(a.readByUserIds || {}), [currentUser.id]: viewedAt },
+          unread:
+            a.recipientScope === 'individual' && a.recipientId === currentUser.id
+              ? false
+              : a.unread,
+        };
+      })
+    );
+
+    if (currentUser.role === 'Proctor') {
+      handleAcknowledgeNotifications();
+    }
+    if (markedCount > 0) {
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'NOTIFICATION_BATCH_VIEWED',
+        `${markedCount} Notification${markedCount === 1 ? '' : 's'} Marked Read`,
+        `Viewed: ${viewedAt} | By: ${currentUser.name} (${currentUser.role}).`
+      );
+    }
+    triggerToast('All notifications marked as read.');
+  };
+
+  // Admin: Assign Proctor to Schedule Event (resolves shortfall or 4:1 ratio alert)
+  const handleAssignProctorToScheduleEvent = (eventId: string, proctorId: string) => {
+    if (!currentUser) return;
+    const ev = scheduleEvents.find((e) => e.id === eventId);
+    const prc = proctors.find((p) => p.id === proctorId);
+    if (!ev || !prc) return;
+
+    const assignedAt = new Date().toLocaleString() + ' EST';
+    setScheduleEvents((prev) =>
+      prev.map((item) => {
+        if (item.id !== eventId) return item;
+        const activeCount = item.students.filter(
+          (st) => !(item.absentStudents || []).some((a) => a.studentId === st.id)
+        ).length;
+        return {
+          ...item,
+          proctorId: prc.id,
+          proctorName: prc.name,
+          proctorShortName: prc.shortName || prc.name.split(',')[0],
+          proctorRole: prc.role || 'SITE_PROCTOR',
+          status: activeCount > 4 ? ('Ratio Alert' as const) : ('Covered' as const),
+        };
+      })
+    );
+
+    setDispatchedEmails((prev) => [
+      {
+        id: `EML-${Date.now()}`,
+        templateCode: 'PROCTOR_SUPERVISION_ASSIGNED',
+        recipient: `${prc.name} (${prc.email})`,
+        subject: `Supervision Assigned: ${ev.siteCode} on ${ev.dayLabel}`,
+        bodyPreview: `You have been assigned to supervise ${ev.students.length} student(s) at ${ev.siteName} (${ev.shiftTime}).`,
+        sentAt: assignedAt,
+        triggerSource: 'Manual Dispatch',
+        deliveryStatus: 'Delivered',
+        deliveredAt: assignedAt,
+      },
+      ...prev,
+    ]);
+
+    setProctorInAppAlerts((prev) => [
+      {
+        id: `PN-${Date.now()}`,
+        type: 'shift',
+        title: `Coverage Assigned: ${ev.siteCode} (${ev.dayLabel})`,
+        detail: `${prc.shortName || prc.name} assigned by Program Admin to cover ${ev.students.length} student(s) (${ev.shiftTime}).`,
+        siteCode: ev.siteCode,
+        time: 'Just now',
+        unread: true,
+      },
+      ...prev,
+    ]);
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PROCTOR_SHORTFALL_ASSIGNED',
+      `${ev.siteCode} · ${ev.dayLabel}`,
+      `Assigned ${prc.name} (${prc.role || 'SITE_PROCTOR'}) to ${ev.siteName} (${ev.shiftTime}). Confirmation email dispatched.`
+    );
+    triggerToast(`Assigned ${prc.shortName || prc.name} to cover ${ev.siteCode} (${ev.dayLabel}).`);
+  };
+
+  // Admin: Fair & Balanced Cohort Auto-Scheduler (with Wishlist Preference Matching)
+  const handleRunAutoScheduler = (config: {
+    cohortName: string;
+    minHoursTarget: number;
+    noRepeatSite: boolean;
+    facilityDiversity: boolean;
+    competencyMatching: boolean;
+    balanceDistance: boolean;
+    factorStudentWishlist: boolean;
+  }) => {
+    if (!currentUser) return;
+    const cohortStudents = students.filter((s) => s.cohort === config.cohortName);
+    const targetStudents = cohortStudents.length > 0 ? cohortStudents : students.slice(0, 3);
+    const eligibleSites = clinicalSites.filter((s) => s.code !== 'NO_ASSIGNMENT');
+    const usedSiteIds = new Set(scheduleEvents.map((e) => e.siteId));
+
+    // Score clinical sites using Student Wishlist rankings when factorStudentWishlist is enabled
+    let wishlistPreferredSite: ClinicalSite | undefined;
+    let wishlistMatchesCount = 0;
+    if (config.factorStudentWishlist && studentWishlists.length > 0) {
+      const targetStudentIds = new Set(targetStudents.map((s) => s.id));
+      const cohortWishlists = studentWishlists.filter((w) => targetStudentIds.has(w.studentId));
+      const siteScoreMap: Record<string, number> = {};
+      cohortWishlists.forEach((w) => {
+        w.rankedSiteIds.forEach((sid, idx) => {
+          const weight = idx === 0 ? 5 : idx === 1 ? 3 : 1;
+          siteScoreMap[sid] = (siteScoreMap[sid] || 0) + weight;
+        });
+      });
+
+      const sortedByWishlist = [...eligibleSites].sort((a, b) => {
+        const scoreDiff = (siteScoreMap[b.id] || 0) - (siteScoreMap[a.id] || 0);
+        if (scoreDiff !== 0) return scoreDiff;
+        if (config.noRepeatSite) {
+          const aUsed = usedSiteIds.has(a.id) ? 1 : 0;
+          const bUsed = usedSiteIds.has(b.id) ? 1 : 0;
+          return aUsed - bUsed;
+        }
+        return 0;
+      });
+      if (sortedByWishlist[0] && (siteScoreMap[sortedByWishlist[0].id] || 0) > 0) {
+        wishlistPreferredSite = sortedByWishlist[0];
+        wishlistMatchesCount = cohortWishlists.filter((w) =>
+          w.rankedSiteIds.includes(wishlistPreferredSite!.id)
+        ).length;
+      }
+    }
+
+    const chosenSite =
+      wishlistPreferredSite ||
+      (config.noRepeatSite
+        ? eligibleSites.find((s) => !usedSiteIds.has(s.id))
+        : undefined) ||
+      eligibleSites.find((s) => (s.tags || []).includes('Inpatient')) ||
+      eligibleSites[0];
+    if (!chosenSite) return;
+
+    const matchedProctor =
+      proctors.find((p) => p.assignedSiteId === chosenSite.id) ||
+      proctors.find((p) => p.role === 'STAFF_PROCTOR') ||
+      proctors[0];
+
+    const cappedStudents = targetStudents.slice(0, Math.min(4, chosenSite.studentCapacity || 4));
+    const sentAt = new Date().toLocaleString() + ' EST';
+    const newEvent: ScheduleEvent = {
+      id: `SCH-${Date.now()}`,
+      date: '2026-12-14',
+      dayLabel: 'Mon, Dec 14',
+      siteId: chosenSite.id,
+      siteCode: chosenSite.code,
+      siteName: chosenSite.name,
+      shiftTime: '07:00 – 15:30',
+      students: cappedStudents.map((s) => ({
+        id: s.id,
+        shortName: s.shortName || s.name.split(' ')[0],
+        fullName: s.name,
+      })),
+      proctorId: matchedProctor?.id || '',
+      proctorName: matchedProctor?.name || '',
+      proctorShortName: matchedProctor?.shortName || matchedProctor?.name.split(',')[0] || '',
+      proctorRole: matchedProctor?.role || 'SITE_PROCTOR',
+      status: matchedProctor ? 'Covered' : 'Shortfall',
+      isAdHoc: false,
+      exceptionNote: `Auto-Balanced (${config.cohortName} · ${config.minHoursTarget}h target${
+        config.factorStudentWishlist && wishlistMatchesCount > 0
+          ? ` · ${wishlistMatchesCount} Wishlist Match`
+          : ''
+      })`,
+    };
+
+    setScheduleEvents((prev) => [newEvent, ...prev]);
+    setDispatchedEmails((prev) => [
+      {
+        id: `EML-${Date.now()}`,
+        templateCode: 'DAILY_ROTATION_DISPATCH',
+        recipient: `${config.cohortName} & Site ${chosenSite.code}`,
+        subject: `Rotation Published: ${chosenSite.code} (${newEvent.dayLabel})`,
+        bodyPreview: `Fair Cohort Auto-Scheduler placed ${cappedStudents.length} student(s) at ${chosenSite.name} honoring no-repeat, facility diversity${
+          config.factorStudentWishlist ? ', student wishlist bids' : ''
+        } & 4:1 ratio cap.`,
+        sentAt,
+        triggerSource: 'Auto-Rule',
+        deliveryStatus: 'Delivered',
+        deliveredAt: sentAt,
+      },
+      ...prev,
+    ]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'AUTO_SCHEDULER_ROTATION_CREATED',
+      `${chosenSite.code} · ${newEvent.dayLabel}`,
+      `Generated fair rotation for ${cappedStudents.length} student(s) (${config.cohortName}) | No-Repeat: ${config.noRepeatSite} | Diversity: ${config.facilityDiversity} | Wishlist Matching: ${config.factorStudentWishlist} (${wishlistMatchesCount} match) | Distance Balanced: ${config.balanceDistance}.`
+    );
+    triggerToast(
+      `Generated balanced ${chosenSite.code} rotation for ${cappedStudents.length} student(s)${
+        config.factorStudentWishlist && wishlistMatchesCount > 0
+          ? ` (${wishlistMatchesCount} Wishlist preference match)`
+          : ''
+      } & dispatched rotation notice.`
+    );
+  };
+
+  // Admin: Create Ad-Hoc Schedule Exception (Individual, Cohort, or All Students + GPS Site Address)
+  const handleCreateAdHocSchedule = (payload: AdHocSchedulePayload) => {
+    if (!currentUser) return;
+
+    const targetStudents: StudentProfile[] =
+      payload.targetScope === 'all'
+        ? students
+        : payload.targetScope === 'cohort'
+        ? students.filter((s) => s.cohort === payload.cohortName)
+        : students.filter((s) => s.id === payload.studentId);
+
+    if (targetStudents.length === 0) return;
+
+    const proctor = payload.proctorId
+      ? proctors.find((p) => p.id === payload.proctorId)
+      : undefined;
+
+    let resolvedSite = clinicalSites.find((s) => s.id === payload.siteId);
+    if (!resolvedSite || payload.siteId === 'CUSTOM_ADHOC') {
+      const codeBase = (payload.siteName || 'ADHOC')
+        .replace(/[^A-Za-z0-9]/g, '')
+        .toUpperCase()
+        .slice(0, 8) || 'ADHOC';
+      const customSite: ClinicalSite = {
+        id: `SITE-ADHOC-${Date.now()}`,
+        code: `${codeBase}_ADHOC`,
+        name: payload.siteName.trim() || 'Ad-Hoc Clinical Location',
+        address: payload.siteAddress.trim(),
+        type: 'Ad-Hoc Clinical Location',
+        lat: Number.isFinite(payload.lat) ? payload.lat : 40.7421,
+        lng: Number.isFinite(payload.lng) ? payload.lng : -73.974,
+        geofenceRadiusMeters: payload.geofenceRadiusMeters || 250,
+        geofenceRadiusFeet: payload.geofenceRadiusFeet || 800,
+        studentCapacity: Math.max(targetStudents.length, 4),
+        tags: ['Outpatient'],
+        requiresSiteProctor: true,
+      };
+      setClinicalSites((prev) => [...prev, customSite]);
+      resolvedSite = customSite;
+    }
+
+    const parsedDate = new Date(`${payload.date}T12:00:00`);
+    const dayLabel = Number.isNaN(parsedDate.getTime())
+      ? payload.date
+      : parsedDate.toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+        });
+
+    const requiresProctor =
+      resolvedSite.requiresSiteProctor !== undefined
+        ? resolvedSite.requiresSiteProctor
+        : resolvedSite.code !== 'NO_ASSIGNMENT';
+
+    const resolvedAddress = payload.siteAddress.trim() || resolvedSite.address || resolvedSite.name;
+    const resolvedLat = Number.isFinite(payload.lat) ? payload.lat : resolvedSite.lat;
+    const resolvedLng = Number.isFinite(payload.lng) ? payload.lng : resolvedSite.lng;
+
+    const created: ScheduleEvent = {
+      id: `SCH-ADHOC-${Date.now()}`,
+      date: payload.date,
+      dayLabel,
+      siteId: resolvedSite.id,
+      siteCode: resolvedSite.code,
+      siteName: payload.siteName.trim() || resolvedSite.name,
+      siteAddress: resolvedAddress,
+      lat: resolvedLat,
+      lng: resolvedLng,
+      geofenceRadiusMeters: payload.geofenceRadiusMeters || resolvedSite.geofenceRadiusMeters,
+      shiftTime: payload.shiftTime,
+      students: targetStudents.map((st) => ({
+        id: st.id,
+        shortName: st.shortName || st.name.split(' ')[0],
+        fullName: st.name,
+      })),
+      proctorId: proctor?.id || '',
+      proctorName: proctor?.name || '',
+      proctorShortName: proctor?.shortName || proctor?.name.split(',')[0] || '',
+      proctorRole: proctor?.role || '',
+      status:
+        resolvedSite.code === 'NO_ASSIGNMENT'
+          ? 'Didactic'
+          : requiresProctor && !proctor
+          ? 'Shortfall'
+          : 'Covered',
+      isAdHoc: true,
+      exceptionNote: payload.title,
+    };
+
+    setScheduleEvents((prev) => [created, ...prev]);
+
+    const scopeLabel =
+      payload.targetScope === 'all'
+        ? `All Students (${targetStudents.length})`
+        : payload.targetScope === 'cohort'
+        ? `Cohort: ${payload.cohortName} (${targetStudents.length})`
+        : targetStudents[0].name;
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'ADHOC_SCHEDULE_CREATED',
+      `${created.siteCode} · ${dayLabel}`,
+      `Exception: "${payload.title}" | Target: ${scopeLabel} | GPS Address: ${resolvedAddress} (${resolvedLat.toFixed(
+        4
+      )}, ${resolvedLng.toFixed(4)}, ${created.geofenceRadiusMeters}m) | Proctor: ${
+        proctor ? proctor.name : 'Unassigned (Shortfall Alert Triggered)'
+      }.`
+    );
+    triggerToast(
+      `Ad-hoc GPS shift created for ${scopeLabel} at ${created.siteName} (${dayLabel}).`
+    );
+  };
+
+  // Admin: Toggle Multi-Select Facility Tag on Clinical Site
+  const handleToggleSiteTag = (siteId: string, tag: FacilityTag) => {
+    if (!currentUser) return;
+    setClinicalSites((prev) =>
+      prev.map((s) => {
+        if (s.id !== siteId) return s;
+        const currentTags = s.tags || [];
+        const exists = currentTags.includes(tag);
+        return {
+          ...s,
+          tags: exists ? currentTags.filter((t) => t !== tag) : [...currentTags, tag],
+        };
+      })
+    );
+  };
+
+  // Admin: Update Site Student Capacity Cap
+  const handleUpdateSiteCapacity = (siteId: string, nextCapacity: number) => {
+    if (!currentUser) return;
+    setClinicalSites((prev) =>
+      prev.map((s) => (s.id === siteId ? { ...s, studentCapacity: nextCapacity } : s))
+    );
+  };
+
+  // Admin: Toggle End-of-Site Survey Assignment Visibility
+  const handleToggleSurveyAssigned = (surveyId: string) => {
+    if (!currentUser) return;
+    const target = surveyAssignments.find((s) => s.id === surveyId);
+    if (!target) return;
+    const nextAssigned = !target.assigned;
+    setSurveyAssignments((prev) =>
+      prev.map((s) => (s.id === surveyId ? { ...s, assigned: nextAssigned } : s))
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      nextAssigned ? 'SURVEY_ASSIGNED' : 'SURVEY_REVOKED',
+      `${target.studentName} · ${target.siteCode}`,
+      `${nextAssigned ? 'Assigned' : 'Revoked'} End-of-Site Evaluation Survey.`
+    );
+    triggerToast(
+      `${nextAssigned ? 'Assigned' : 'Revoked'} ${target.siteCode} survey for ${target.studentName}.`
+    );
+  };
+
+  // Admin: Add & Assign New End-of-Site Survey
+  const handleAssignNewSurvey = (studentId: string, siteId: string) => {
+    if (!currentUser) return;
+    const st = students.find((s) => s.id === studentId);
+    const site = clinicalSites.find((s) => s.id === siteId);
+    if (!st || !site) return;
+
+    const existing = surveyAssignments.find((s) => s.studentId === st.id && s.siteId === site.id);
+    if (existing) {
+      setSurveyAssignments((prev) =>
+        prev.map((s) => (s.id === existing.id ? { ...s, assigned: true } : s))
+      );
+    } else {
+      setSurveyAssignments((prev) => [
+        {
+          id: `SRV-${Date.now()}`,
+          studentId: st.id,
+          studentName: st.name,
+          studentShort: st.shortName || st.name.split(' ')[0],
+          siteId: site.id,
+          siteCode: site.code,
+          siteName: site.name,
+          assigned: true,
+          completed: false,
+        },
+        ...prev,
+      ]);
+    }
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SURVEY_ASSIGNED',
+      `${st.name} · ${site.code}`,
+      `Explicitly assigned End-of-Site Student Evaluation Survey for ${site.name}.`
+    );
+    triggerToast(`Assigned ${site.code} End-of-Site Survey to ${st.shortName || st.name}.`);
+  };
+
+  // Student: Submit Assigned End-of-Site Evaluation Survey
+  const handleSubmitEndOfSiteSurvey = (surveyId: string, score: string, comment: string) => {
+    if (!currentUser) return;
+    const target = surveyAssignments.find((s) => s.id === surveyId);
+    if (!target) return;
+    setSurveyAssignments((prev) =>
+      prev.map((s) =>
+        s.id === surveyId
+          ? { ...s, completed: true, score, comment, submittedAt: new Date().toLocaleString() + ' EST' }
+          : s
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'END_OF_SITE_SURVEY_SUBMITTED',
+      `${target.siteCode} (${target.siteName})`,
+      `Rating: ${score} | Feedback: "${comment.slice(0, 80)}"`
+    );
+    triggerToast(`Submitted ${target.siteCode} End-of-Site Evaluation Survey.`);
+  };
+
+  // Admin: Manual Email Dispatch
+  const handleManualDispatchEmail = (recipientGroup: string, templateId: string) => {
+    if (!currentUser) return;
+    const tpl = emailTemplates.find((t) => t.id === templateId) || emailTemplates[0];
+    if (!tpl) return;
+    const sentAt = new Date().toLocaleString() + ' EST';
+    setDispatchedEmails((prev) => [
+      {
+        id: `EML-${Date.now()}`,
+        templateCode: tpl.code,
+        recipient: recipientGroup,
+        subject: tpl.subject,
+        bodyPreview: tpl.body,
+        sentAt,
+        triggerSource: 'Manual Dispatch',
+        deliveryStatus: 'Delivered',
+        deliveredAt: sentAt,
+      },
+      ...prev,
+    ]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'EMAIL_DISPATCHED',
+      `${tpl.code} → ${recipientGroup}`,
+      `Dispatched email template "${tpl.subject}" to ${recipientGroup}.`
+    );
+    triggerToast(`Dispatched ${tpl.code} to ${recipientGroup}.`);
+  };
+
+  // Admin: Share Document (Text, PDF, or Image) to Cohort / Site & Cloud Storage Vault
+  const handleAddSharedDocument = async (payload: {
+    name: string;
+    audience: string;
+    category: string;
+    siteId?: string;
+    file?: File;
+  }) => {
+    if (!currentUser) return;
+
+    if (payload.file && firebaseUser?.emailVerified) {
+      try {
+        const { docItem, storageUploaded } = await uploadClinicalDocumentToCloud(
+          firebaseUser.uid,
+          currentUser.name,
+          isAdminAccount,
+          payload.file,
+          {
+            title: payload.name,
+            category: payload.category,
+            audience: payload.audience,
+            siteId: payload.siteId,
+            visibility: isAdminAccount ? 'program' : 'private',
+          }
+        );
+        setSharedDocuments((prev) => [docItem, ...prev]);
+        appendAudit(
+          currentUser.name,
+          currentUser.role,
+          'SHARED_DOCUMENT_UPLOADED',
+          `${docItem.name} (${docItem.audience})`,
+          `Uploaded ${docItem.mimeType} (${Math.round(
+            (docItem.fileSizeBytes || 0) / 1024
+          )} KB) to ${storageUploaded ? 'Firebase Cloud Storage + Firestore' : 'Firestore Metadata Vault'}.`
+        );
+        triggerToast(
+          storageUploaded
+            ? `Uploaded "${docItem.name}" to Firebase Cloud Storage & Firestore.`
+            : `Saved "${docItem.name}" metadata to Firestore.`
+        );
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Upload failed.';
+        triggerToast(`Document upload error: ${msg}`, 'error');
+        return;
+      }
+    }
+
+    const localPreviewUrl = payload.file ? URL.createObjectURL(payload.file) : undefined;
+    const docItem: SharedDocumentItem = {
+      id: `DOC-${Date.now()}`,
+      name: payload.name,
+      audience: payload.audience,
+      category: payload.category,
+      siteId: payload.siteId,
+      uploadedBy: currentUser.name,
+      uploadedDate: new Date().toISOString().slice(0, 10),
+      fileName: payload.file?.name,
+      mimeType: payload.file?.type,
+      fileSizeBytes: payload.file?.size,
+      downloadUrl: localPreviewUrl,
+    };
+    setSharedDocuments((prev) => [docItem, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SHARED_DOCUMENT_PUBLISHED',
+      `${docItem.name} (${docItem.audience})`,
+      `Published ${docItem.category} to ${docItem.audience}.`
+    );
+    triggerToast(`Shared "${docItem.name}" with ${docItem.audience}.`);
+  };
+
+  // Admin: Update Proctor Role (8 Clinical Roles) & Regulatory Credentials (NYS DOH / ARRT / BLS)
+  const handleUpdateProctorCredentials = (payload: {
+    proctorId: string;
+    role: ClinicalRoleCode;
+    title: string;
+    nysDohLicense: string;
+    arrtId: string;
+    blsExp: string;
+  }) => {
+    if (!currentUser) return;
+    const target = proctors.find((p) => p.id === payload.proctorId);
+    if (!target) return;
+    setProctors((prev) =>
+      prev.map((p) =>
+        p.id === payload.proctorId
+          ? {
+              ...p,
+              role: payload.role,
+              title: payload.title,
+              nysDohLicense: payload.nysDohLicense,
+              arrtId: payload.arrtId,
+              blsExp: payload.blsExp,
+            }
+          : p
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PROCTOR_CREDENTIALS_UPDATED',
+      `${target.name} (${payload.role})`,
+      `Title: ${payload.title} | NYS DOH: ${payload.nysDohLicense} | ARRT: ${payload.arrtId} | BLS Exp: ${payload.blsExp}.`
+    );
+    triggerToast(`Saved role & regulatory credentials for ${target.shortName || target.name}.`);
+  };
+
+  // Admin: Update Student Demographics (Phone, Address, Title)
+  const handleUpdateStudentDemographics = (payload: {
+    studentId: string;
+    phone: string;
+    address: string;
+    title: string;
+  }) => {
+    if (!currentUser) return;
+    const target = students.find((s) => s.id === payload.studentId);
+    if (!target) return;
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === payload.studentId
+          ? { ...s, phone: payload.phone, address: payload.address, title: payload.title }
+          : s
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'STUDENT_DEMOGRAPHICS_UPDATED',
+      `${target.name} (${target.id})`,
+      `Title: ${payload.title} | Phone: ${payload.phone} | Address: ${payload.address}.`
+    );
+    triggerToast(`Updated demographics for ${target.shortName || target.name}.`);
+  };
+
+  // Admin: Create Custom Email Template
+  const handleCreateEmailTemplate = (payload: {
+    code: string;
+    trigger: string;
+    subject: string;
+    body: string;
+  }) => {
+    if (!currentUser) return;
+    const newTpl: EmailTemplateRule = {
+      id: `ETPL-${Date.now()}`,
+      code: payload.code,
+      trigger: payload.trigger,
+      subject: payload.subject,
+      body: payload.body,
+    };
+    setEmailTemplates((prev) => [newTpl, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'EMAIL_TEMPLATE_CREATED',
+      payload.code,
+      `Created email notification template "${payload.subject}" (Trigger: ${payload.trigger}).`
+    );
+    triggerToast(`Created email template ${payload.code}.`);
+  };
+
+  // Admin: Schedule Proctor Clinical Evaluation Alert Window
+  const handleCreateEvalAlert = (payload: {
+    title: string;
+    startDate: string;
+    endDate: string;
+    siteId: string;
+    cohort: string;
+    targetProctorId: string;
+    instructions: string;
+  }) => {
+    if (!currentUser) return;
+    const site = clinicalSites.find((s) => s.id === payload.siteId);
+    const created: ScheduledEvaluationAlert = {
+      id: `EVAL-ALERT-${Date.now()}`,
+      title: payload.title,
+      startDate: payload.startDate,
+      endDate: payload.endDate,
+      siteId: payload.siteId,
+      siteCode: payload.siteId === 'ALL' ? 'ALL SITES' : site?.code || payload.siteId,
+      cohort: payload.cohort,
+      targetProctorId: payload.targetProctorId,
+      instructions: payload.instructions,
+      active: true,
+      createdBy: currentUser.name,
+      createdAt: new Date().toISOString().slice(0, 10),
+      acknowledgedByProctorIds: [],
+    };
+    setScheduledEvalAlerts((prev) => [created, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'EVALUATION_ALERT_SCHEDULED',
+      `${created.title} (${created.startDate} → ${created.endDate})`,
+      `Scheduled Proctor evaluation window for ${created.siteCode} · ${created.cohort}.`
+    );
+    triggerToast(`Scheduled Proctor evaluation alert: "${created.title}".`);
+  };
+
+  const handleToggleEvalAlert = (alertId: string) => {
+    if (!currentUser) return;
+    const target = scheduledEvalAlerts.find((a) => a.id === alertId);
+    if (!target) return;
+    setScheduledEvalAlerts((prev) =>
+      prev.map((a) => (a.id === alertId ? { ...a, active: !a.active } : a))
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'EVALUATION_ALERT_TOGGLED',
+      target.title,
+      `Set evaluation alert status to ${!target.active ? 'Active' : 'Paused'}.`
+    );
+  };
+
+  const handleDeleteEvalAlert = (alertId: string) => {
+    if (!currentUser) return;
+    const target = scheduledEvalAlerts.find((a) => a.id === alertId);
+    setScheduledEvalAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    if (target) {
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'EVALUATION_ALERT_REMOVED',
+        target.title,
+        `Removed scheduled Proctor evaluation alert.`
+      );
+      triggerToast(`Removed evaluation alert "${target.title}".`);
+    }
+  };
+
+  const handleAcknowledgeEvalAlert = (alertId: string) => {
+    if (!currentUser) return;
+    const target = scheduledEvalAlerts.find((a) => a.id === alertId);
+    if (!target) return;
+    setScheduledEvalAlerts((prev) =>
+      prev.map((a) =>
+        a.id === alertId
+          ? {
+              ...a,
+              acknowledgedByProctorIds: a.acknowledgedByProctorIds.includes(currentUser.id)
+                ? a.acknowledgedByProctorIds
+                : [...a.acknowledgedByProctorIds, currentUser.id],
+            }
+          : a
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'EVALUATION_ALERT_ACKNOWLEDGED',
+      target.title,
+      `Proctor acknowledged scheduled evaluation window (${target.startDate} → ${target.endDate}).`
+    );
+    triggerToast(`Acknowledged evaluation window: "${target.title}".`);
+  };
+
+  // Admin: Clinical App Rules Configuration
+  const handleToggleClinicalRule = (ruleId: string) => {
+    if (!currentUser) return;
+    const target = clinicalRules.find((r) => r.id === ruleId);
+    if (!target) return;
+    setClinicalRules((prev) =>
+      prev.map((r) => (r.id === ruleId ? { ...r, enabled: !r.enabled } : r))
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'CLINICAL_RULE_UPDATED',
+      target.name,
+      `${!target.enabled ? 'Enabled' : 'Disabled'} ${target.category} rule.`
+    );
+    triggerToast(`${!target.enabled ? 'Enabled' : 'Disabled'} rule: ${target.name}.`);
+  };
+
+  const handleCreateClinicalRule = (payload: {
+    name: string;
+    category: ClinicalAppRule['category'];
+    condition: string;
+    action: string;
+  }) => {
+    if (!currentUser) return;
+    const newRule: ClinicalAppRule = {
+      id: `RULE-${Date.now()}`,
+      name: payload.name,
+      category: payload.category,
+      condition: payload.condition,
+      action: payload.action,
+      enabled: true,
+      createdBy: currentUser.name,
+    };
+    setClinicalRules((prev) => [newRule, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'CLINICAL_RULE_CREATED',
+      payload.name,
+      `Added ${payload.category} rule: IF ${payload.condition} THEN ${payload.action}.`
+    );
+    triggerToast(`Added clinical rule "${payload.name}".`);
+  };
+
+  // Admin: Role Permission Matrix Toggle
+  const handleToggleRolePermission = (
+    roleCode: ClinicalRoleCode,
+    field: keyof Omit<RolePermissionConfig, 'roleCode' | 'label'>
+  ) => {
+    if (!currentUser) return;
+    setRolePermissions((prev) =>
+      prev.map((rp) => (rp.roleCode === roleCode ? { ...rp, [field]: !rp[field] } : rp))
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'ROLE_PERMISSION_UPDATED',
+      `${roleCode} · ${field}`,
+      `Toggled ${field} capability for role ${roleCode}.`
+    );
+    triggerToast(`Updated ${roleCode} role permissions.`);
+  };
+
+  // ==========================================================================
+  // 8 CORE HIGHER ED & EXXAT CLINICAL MANAGEMENT MODULE HANDLERS
+  // ==========================================================================
+
+  // 1. Preceptor & Site Availability Collection ("No-Login" Slot Request Links)
+  const handleCreateSlotRequest = (payload: {
+    siteId: string;
+    coordinatorName: string;
+    coordinatorEmail: string;
+    rotationBlock: string;
+    expiresAt: string;
+  }) => {
+    if (!currentUser) return;
+    const site = clinicalSites.find((s) => s.id === payload.siteId);
+    if (!site) return;
+
+    const randomPin = Math.floor(1000 + Math.random() * 9000);
+    const token = `RAD-SLOT-${site.code}-${randomPin}`;
+    const shareUrl = `https://radteaching.app/slots/${token}`;
+    const nowStr = new Date().toLocaleString() + ' EST';
+
+    const created: SiteSlotRequestLink = {
+      id: `SLR-${Date.now()}`,
+      siteId: site.id,
+      siteCode: site.code,
+      siteName: site.name,
+      coordinatorName: payload.coordinatorName.trim(),
+      coordinatorEmail: payload.coordinatorEmail.trim(),
+      rotationBlock: payload.rotationBlock,
+      token,
+      shareUrl,
+      createdAt: new Date().toISOString().slice(0, 10),
+      expiresAt: payload.expiresAt,
+      status: 'Awaiting Response',
+    };
+
+    setSlotRequests((prev) => [created, ...prev]);
+    setDispatchedEmails((prev) => [
+      {
+        id: `EML-${Date.now()}`,
+        templateCode: 'SITE_SLOT_REQUEST_LINK',
+        recipient: `${created.coordinatorName} (${created.coordinatorEmail})`,
+        subject: `Clinical Slot Availability Request — ${site.code} (${created.rotationBlock})`,
+        bodyPreview: `No-Login Coordinator Link (${token}) generated for ${site.name}. Submit General Rad, Fluoro, Surgical OR & CT/MRI student slot capacity by ${created.expiresAt}.`,
+        sentAt: nowStr,
+        triggerSource: 'Auto-Rule',
+        deliveryStatus: 'Delivered',
+        deliveredAt: nowStr,
+      },
+      ...prev,
+    ]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SITE_SLOT_LINK_GENERATED',
+      `${site.code} · ${token}`,
+      `Generated token-authenticated No-Login slot link for ${created.coordinatorName} (${created.rotationBlock}, expires ${created.expiresAt}).`
+    );
+    triggerToast(`Generated No-Login Slot Link ${token} for ${site.code} & dispatched email.`);
+  };
+
+  const handleSimulateCoordinatorResponse = (payload: {
+    requestId: string;
+    submittedBy: string;
+    startDate: string;
+    endDate: string;
+    generalRad: number;
+    fluoroscopy: number;
+    surgicalOr: number;
+    ctMri: number;
+    notes: string;
+  }) => {
+    if (!currentUser) return;
+    const req = slotRequests.find((r) => r.id === payload.requestId);
+    if (!req) return;
+
+    const totalCapacity =
+      Math.max(0, payload.generalRad) +
+      Math.max(0, payload.fluoroscopy) +
+      Math.max(0, payload.surgicalOr) +
+      Math.max(0, payload.ctMri);
+    const submittedAt = new Date().toLocaleString() + ' EST';
+
+    const response: SiteSlotResponse = {
+      id: `SLRES-${Date.now()}`,
+      requestId: req.id,
+      siteId: req.siteId,
+      siteCode: req.siteCode,
+      siteName: req.siteName,
+      submittedBy: payload.submittedBy.trim() || req.coordinatorName,
+      submittedAt,
+      rotationBlock: req.rotationBlock,
+      startDate: payload.startDate,
+      endDate: payload.endDate,
+      modalityBreakdown: {
+        generalRad: Math.max(0, payload.generalRad),
+        fluoroscopy: Math.max(0, payload.fluoroscopy),
+        surgicalOr: Math.max(0, payload.surgicalOr),
+        ctMri: Math.max(0, payload.ctMri),
+      },
+      totalCapacity,
+      notes: payload.notes.trim(),
+      appliedToScheduler: false,
+    };
+
+    setSlotResponses((prev) => [response, ...prev]);
+    setSlotRequests((prev) =>
+      prev.map((r) => (r.id === req.id ? { ...r, status: 'Responded' } : r))
+    );
+    appendAudit(
+      response.submittedBy,
+      'Site Coordinator (No-Login Token)',
+      'SITE_SLOT_RESPONSE_RECEIVED',
+      `${req.siteCode} · ${totalCapacity} Slots`,
+      `Submitted ${req.rotationBlock} capacity (${payload.startDate}–${payload.endDate}): Gen Rad ${payload.generalRad}, Fluoro ${payload.fluoroscopy}, OR ${payload.surgicalOr}, CT/MRI ${payload.ctMri}.`
+    );
+    triggerToast(`Received ${totalCapacity} clinical slots from ${req.siteCode} coordinator.`);
+  };
+
+  const handleApplySlotResponseToScheduler = (responseId: string) => {
+    if (!currentUser) return;
+    const resp = slotResponses.find((r) => r.id === responseId);
+    if (!resp) return;
+
+    setClinicalSites((prev) =>
+      prev.map((s) =>
+        s.id === resp.siteId ? { ...s, studentCapacity: Math.max(1, resp.totalCapacity) } : s
+      )
+    );
+    setSlotResponses((prev) =>
+      prev.map((r) => (r.id === responseId ? { ...r, appliedToScheduler: true } : r))
+    );
+    setSlotRequests((prev) =>
+      prev.map((req) =>
+        req.id === resp.requestId ? { ...req, status: 'Applied to Scheduler' } : req
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SITE_CAPACITY_SYNCED_FROM_SLOTS',
+      `${resp.siteCode} → Cap ${resp.totalCapacity}`,
+      `Applied incoming coordinator slot response (${resp.rotationBlock}) to Auto-Scheduler studentCapacity limit.`
+    );
+    triggerToast(
+      `Synced ${resp.siteCode} Auto-Scheduler capacity to ${resp.totalCapacity} student slots.`
+    );
+  };
+
+  // 2. Student Clinical Wishlist / Site Preference Bidding
+  const handleSaveStudentWishlist = (payload: {
+    studentId: string;
+    studentName: string;
+    cohort: string;
+    rotationBlock: string;
+    rankedSiteIds: [string, string, string];
+    specialtyFocuses: WishlistSpecialtyFocus[];
+    notes: string;
+  }) => {
+    if (!currentUser) return;
+    const submittedAt = new Date().toLocaleString() + ' EST';
+    setStudentWishlists((prev) => {
+      const existing = prev.find((w) => w.studentId === payload.studentId);
+      if (existing) {
+        return prev.map((w) =>
+          w.studentId === payload.studentId ? { ...w, ...payload, submittedAt } : w
+        );
+      }
+      return [
+        {
+          id: `WSH-${Date.now()}`,
+          ...payload,
+          submittedAt,
+        },
+        ...prev,
+      ];
+    });
+    const rankedCodes = payload.rankedSiteIds
+      .map((id) => clinicalSites.find((s) => s.id === id)?.code || id)
+      .join(' > ');
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'STUDENT_WISHLIST_SUBMITTED',
+      `${payload.studentName} (${payload.rotationBlock})`,
+      `Ranked Sites: ${rankedCodes} | Specialties: ${payload.specialtyFocuses.join(', ') || 'None'}.`
+    );
+    triggerToast(`Saved Top-3 Clinical Site Wishlist (${rankedCodes}) for ${payload.rotationBlock}.`);
+  };
+
+  // 3. Confidential Clinical Incident, Needle-Stick & Radiation Exposure Reporting
+  const handleSubmitIncident = (payload: {
+    category: IncidentCategory;
+    severity: 'Urgent' | 'High' | 'Moderate';
+    reportedByRole: 'Student' | 'Proctor';
+    reportedById: string;
+    reportedByName: string;
+    siteId: string;
+    incidentDate: string;
+    involvedPreceptor: string;
+    immediateActionTaken: string;
+    description: string;
+  }) => {
+    if (!currentUser) return;
+    const site = clinicalSites.find((s) => s.id === payload.siteId) || clinicalSites[0];
+    const submittedAt = new Date().toLocaleString() + ' EST';
+    const created: ClinicalIncidentReport = {
+      id: `INC-${300 + incidentReports.length + 1}`,
+      category: payload.category,
+      severity: payload.severity,
+      reportedByRole: payload.reportedByRole,
+      reportedById: payload.reportedById,
+      reportedByName: payload.reportedByName,
+      siteId: site?.id || payload.siteId,
+      siteCode: site?.code || 'SITE',
+      siteName: site?.name || 'Clinical Site',
+      incidentDate: payload.incidentDate,
+      involvedPreceptor: payload.involvedPreceptor.trim() || 'Not specified',
+      immediateActionTaken: payload.immediateActionTaken.trim(),
+      description: payload.description.trim(),
+      confidential: true,
+      status: 'Open — Urgent Review',
+      submittedAt,
+    };
+
+    setIncidentReports((prev) => [created, ...prev]);
+    setProctorInAppAlerts((prev) => [
+      {
+        id: `PN-INC-${Date.now()}`,
+        type: 'alert',
+        title: `URGENT CONFIDENTIAL INCIDENT: ${created.category}`,
+        detail: `${created.reportedByRole} filed confidential safety report ${created.id} at ${created.siteCode} (${created.incidentDate}). Program Director review required.`,
+        siteCode: created.siteCode,
+        time: 'Just now',
+        unread: true,
+        senderRole: payload.reportedByRole,
+        senderName: payload.reportedByName,
+        recipientRole: 'Admin',
+        recipientLabel: 'Program Admin & RSO',
+      },
+      ...prev,
+    ]);
+    appendAudit(
+      payload.reportedByName,
+      payload.reportedByRole,
+      'CONFIDENTIAL_INCIDENT_REPORTED',
+      `${created.id} · ${created.siteCode}`,
+      `Category: ${created.category} | Severity: ${created.severity} | HIPAA-Scrubbed confidential queue routed directly to Program Director.`
+    );
+    triggerToast(
+      `Confidential Incident ${created.id} filed & routed immediately to Program Director.`,
+      'error'
+    );
+  };
+
+  const handleUpdateIncidentStatus = (
+    incidentId: string,
+    status: ClinicalIncidentReport['status'],
+    adminReviewNotes: string
+  ) => {
+    if (!currentUser) return;
+    const target = incidentReports.find((i) => i.id === incidentId);
+    if (!target) return;
+    setIncidentReports((prev) =>
+      prev.map((inc) =>
+        inc.id === incidentId ? { ...inc, status, adminReviewNotes: adminReviewNotes.trim() } : inc
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'INCIDENT_REPORT_UPDATED',
+      `${target.id} (${target.siteCode})`,
+      `Status changed to "${status}". Follow-up note recorded.`
+    );
+    triggerToast(`Incident ${target.id} updated to "${status}".`);
+  };
+
+  // 4. Student Self-Evaluation & Reflective Clinical Journal
+  const handleSubmitSelfEvaluation = (payload: {
+    studentId: string;
+    studentName: string;
+    evaluationWeek: string;
+    rubricScores: LikertRubricScores;
+    professionalismGpa: number;
+    reflectiveJournal: string;
+    clinicalTakeaway: string;
+  }) => {
+    if (!currentUser) return;
+    const created: StudentSelfEvaluation = {
+      id: `SELF-${200 + studentSelfEvaluations.length + 1}`,
+      studentId: payload.studentId,
+      studentName: payload.studentName,
+      evaluationWeek: payload.evaluationWeek,
+      date: new Date().toISOString().slice(0, 10),
+      rubricScores: { ...payload.rubricScores },
+      professionalismGpa: payload.professionalismGpa,
+      reflectiveJournal: payload.reflectiveJournal.trim(),
+      clinicalTakeaway: payload.clinicalTakeaway.trim(),
+    };
+    setStudentSelfEvaluations((prev) => [created, ...prev]);
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'STUDENT_SELF_EVAL_SUBMITTED',
+      `${created.evaluationWeek} (Self Avg ${created.professionalismGpa.toFixed(2)})`,
+      `Submitted 5-Point Likert Self-Evaluation & Reflective Clinical Journal entry for side-by-side Proctor review.`
+    );
+    triggerToast(
+      `Self-Evaluation & Reflective Journal saved for ${created.evaluationWeek} (Avg ${created.professionalismGpa.toFixed(2)} / 5.00).`
+    );
+  };
+
+  // 5. Didactic Course-to-Competency Curriculum Mapping (cascades to Lab Readiness Gate)
+  const handleToggleDidacticCourse = (courseId: string, studentId?: string) => {
+    if (!currentUser) return;
+    const course = didacticCourses.find((c) => c.id === courseId);
+    if (!course) return;
+
+    if (studentId) {
+      const student = students.find((s) => s.id === studentId);
+      const currentVal =
+        course.studentOverrides?.[studentId] !== undefined
+          ? course.studentOverrides[studentId]
+          : course.programCompleted;
+      const nextVal = !currentVal;
+
+      setDidacticCourses((prev) =>
+        prev.map((c) =>
+          c.id === courseId
+            ? {
+                ...c,
+                studentOverrides: {
+                  ...(c.studentOverrides || {}),
+                  [studentId]: nextVal,
+                },
+              }
+            : c
+        )
+      );
+      setStudentLabOverrides((prev) => {
+        const nextStudentMap = { ...(prev[studentId] || {}) };
+        course.mappedRegions.forEach((reg) => {
+          nextStudentMap[reg] = nextVal;
+        });
+        return { ...prev, [studentId]: nextStudentMap };
+      });
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'DIDACTIC_COURSE_STUDENT_UPDATED',
+        `${course.courseCode} · ${student?.name || studentId}`,
+        `Marked ${nextVal ? 'Completed' : 'In Progress'} — synced ${course.mappedRegions.join(
+          ', '
+        )} to ${nextVal ? 'Lab Cleared' : 'Practice Only'}.`
+      );
+      triggerToast(
+        `${course.courseCode} set to ${nextVal ? 'Completed' : 'In Progress'} for ${
+          student?.shortName || studentId
+        } (${course.mappedRegions.join(', ')} updated).`
+      );
+      return;
+    }
+
+    const nextProgramVal = !course.programCompleted;
+    setDidacticCourses((prev) =>
+      prev.map((c) => (c.id === courseId ? { ...c, programCompleted: nextProgramVal } : c))
+    );
+    setLabClearedRegions((prev) => {
+      const nextMap = { ...prev };
+      course.mappedRegions.forEach((reg) => {
+        nextMap[reg] = nextProgramVal;
+      });
+      return nextMap;
+    });
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'DIDACTIC_COURSE_CURRICULUM_TOGGLED',
+      `${course.courseCode} (${course.courseTitle})`,
+      `Program completion set to ${nextProgramVal ? 'Completed' : 'In Progress'} — synced regions [${course.mappedRegions.join(
+        ', '
+      )}] to ${nextProgramVal ? 'Lab Cleared' : 'Practice Only'}.`
+    );
+    triggerToast(
+      `${course.courseCode} marked ${nextProgramVal ? 'Completed' : 'In Progress'} — ${course.mappedRegions.join(
+        ', '
+      )} updated.`
+    );
+  };
+
+  // 6. Custom Electronic Checklist/Form Builder & Email Read/Open Tracking
+  const handleCreateCustomForm = (payload: {
+    title: string;
+    category: CustomClinicalForm['category'];
+    targetAudience: CustomClinicalForm['targetAudience'];
+    siteCode: string;
+    description: string;
+    fields: CustomFormField[];
+  }) => {
+    if (!currentUser) return;
+    const created: CustomClinicalForm = {
+      id: `FORM-${Date.now()}`,
+      title: payload.title.trim(),
+      category: payload.category,
+      targetAudience: payload.targetAudience,
+      siteCode: payload.siteCode,
+      description: payload.description.trim(),
+      fields: payload.fields,
+      publishedAt: new Date().toISOString().slice(0, 10),
+      createdBy: currentUser.name,
+      active: true,
+    };
+    setCustomForms((prev) => [created, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'CUSTOM_FORM_PUBLISHED',
+      `${created.title} (${created.targetAudience})`,
+      `Published ${created.category} with ${created.fields.length} fields for ${created.siteCode}.`
+    );
+    triggerToast(
+      `Published custom checklist "${created.title}" to ${created.targetAudience} portal(s).`
+    );
+  };
+
+  const handleToggleCustomFormActive = (formId: string) => {
+    if (!currentUser) return;
+    const target = customForms.find((f) => f.id === formId);
+    if (!target) return;
+    const nextActive = !target.active;
+    setCustomForms((prev) =>
+      prev.map((f) => (f.id === formId ? { ...f, active: nextActive } : f))
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'CUSTOM_FORM_STATUS_CHANGED',
+      target.title,
+      `Set electronic checklist status to ${nextActive ? 'Active' : 'Archived'}.`
+    );
+    triggerToast(`Custom form "${target.title}" is now ${nextActive ? 'Active' : 'Archived'}.`);
+  };
+
+  const handleSubmitCustomForm = (payload: {
+    formId: string;
+    formTitle: string;
+    submittedByRole: 'Student' | 'Proctor';
+    submittedById: string;
+    submittedByName: string;
+    responses: Record<string, string | boolean>;
+  }) => {
+    if (!currentUser) return;
+    const submittedAt = new Date().toLocaleString() + ' EST';
+    const created: CustomFormSubmission = {
+      id: `FSUB-${Date.now()}`,
+      ...payload,
+      submittedAt,
+    };
+    setCustomFormSubmissions((prev) => [created, ...prev]);
+    appendAudit(
+      payload.submittedByName,
+      payload.submittedByRole,
+      'CUSTOM_FORM_SUBMITTED',
+      `${payload.formTitle} (${created.id})`,
+      `Completed electronic checklist (${Object.keys(payload.responses).length} fields signed).`
+    );
+    triggerToast(`Submitted signed electronic checklist "${payload.formTitle}".`);
+  };
+
+  const handleSimulateEmailOpen = (emailId: string) => {
+    if (!currentUser) return;
+    const target = dispatchedEmails.find((e) => e.id === emailId);
+    if (!target) return;
+    const openedAt = new Date().toLocaleString() + ' EST';
+    setDispatchedEmails((prev) =>
+      prev.map((e) =>
+        e.id === emailId
+          ? {
+              ...e,
+              deliveryStatus: 'Opened',
+              deliveredAt: e.deliveredAt || e.sentAt,
+              openedAt,
+              openedBy: e.recipient.split('(')[0].trim() || 'Recipient',
+            }
+          : e
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'EMAIL_READ_RECEIPT_RECORDED',
+      `${target.templateCode} · ${target.recipient}`,
+      `Confirmed recipient read receipt at ${openedAt}.`
+    );
+    triggerToast(`Logged recipient open receipt for ${target.templateCode}.`);
+  };
+
+  // 7. Clinical Site Honorarium / Placement Stipend Tracking
+  const handleUpdateSiteHonorarium = (siteId: string, honorarium: SiteHonorariumConfig) => {
+    if (!currentUser) return;
+    const site = clinicalSites.find((s) => s.id === siteId);
+    if (!site) return;
+    setClinicalSites((prev) =>
+      prev.map((s) => (s.id === siteId ? { ...s, honorarium } : s))
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SITE_HONORARIUM_UPDATED',
+      `${site.code} · ${site.name}`,
+      honorarium.enabled
+        ? `Stipend: $${honorarium.ratePerStudent} (${honorarium.billingCycle}) | Status: ${honorarium.invoiceStatus} | Payee: ${honorarium.payeeContact}`
+        : `Marked as Unpaid Clinical Affiliate (Honorarium Disabled).`
+    );
+    triggerToast(`Saved honorarium & stipend settings for ${site.code}.`);
+  };
+
+  // 8. JRCERT Graduate Outcomes, ARRT Registry Pass Rate & Partner Hospital Job Board
+  const handleAddCohortOutcome = (payload: Omit<CohortOutcomeRecord, 'id'>) => {
+    if (!currentUser) return;
+    const created: CohortOutcomeRecord = {
+      id: `OUT-${Date.now()}`,
+      ...payload,
+    };
+    setCohortOutcomes((prev) => [created, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'JRCERT_COHORT_OUTCOME_RECORDED',
+      `${created.cohortName} (${created.graduationYear})`,
+      `ARRT 1st-Time Pass: ${created.arrtFirstTimePassRate}% | 12-Mo Placement: ${created.jobPlacement12MoRate}% | Site Hire: ${created.hiredByClinicalSiteRate}%.`
+    );
+    triggerToast(`Added JRCERT graduate outcome record for ${created.cohortName}.`);
+  };
+
+  const handleCreatePartnerJob = (
+    payload: Omit<PartnerJobPosting, 'id' | 'postedDate' | 'applicantIds'>
+  ) => {
+    if (!currentUser) return;
+    const created: PartnerJobPosting = {
+      id: `JOB-${Date.now()}`,
+      ...payload,
+      postedDate: new Date().toISOString().slice(0, 10),
+      applicantIds: [],
+    };
+    setPartnerJobs((prev) => [created, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PARTNER_JOB_POSTED',
+      `${created.siteCode} · ${created.title}`,
+      `Published ${created.employmentType} (${created.modality}) opportunity to graduating student Job Board.`
+    );
+    triggerToast(`Published "${created.title}" at ${created.siteCode} to the Student Job Board.`);
+  };
+
+  const handleExpressJobInterest = (jobId: string, studentId: string) => {
+    if (!currentUser) return;
+    const job = partnerJobs.find((j) => j.id === jobId);
+    if (!job || job.applicantIds.includes(studentId)) return;
+    setPartnerJobs((prev) =>
+      prev.map((j) =>
+        j.id === jobId ? { ...j, applicantIds: [...j.applicantIds, studentId] } : j
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      'Student',
+      'PARTNER_JOB_INTEREST_SUBMITTED',
+      `${job.siteCode} · ${job.title}`,
+      `Student expressed interest / applied for ${job.title} at ${job.siteName} (Contact: ${job.contactName}).`
+    );
+    triggerToast(`Interest sent to ${job.contactName} at ${job.siteName} for "${job.title}".`);
+  };
+
+  const handleExportCSV = () => {
+    if (!currentUser) return;
+    const headers = [
+      'Log ID',
+      'Student',
+      'Procedure',
+      'Anatomical Region',
+      'Requirement Type',
+      'Clinical Site',
+      'Date',
+      'Mode',
+      'Views Taken',
+      'kVp',
+      'mAs',
+      'Status',
+      'Competency Level',
+      'Proctor',
+      'Student Attested',
+      'Proctor Attested',
+    ];
+    const rows = logs.map((l) => [
+      l.id,
+      `"${l.studentName}"`,
+      `"${l.procedureName}"`,
+      `"${l.region}"`,
+      l.reqType,
+      `"${l.siteName}"`,
+      l.datePerformed,
+      l.mode,
+      `"${l.viewsTaken}"`,
+      l.technique.kVp,
+      l.technique.mAs,
+      l.status,
+      `"${l.competencyLevel}"`,
+      `"${l.proctorName}"`,
+      l.studentAttested ? 'YES' : 'NO',
+      l.proctorAttested ? 'YES' : 'NO',
+    ]);
+
+    const csvContent =
+      'data:text/csv;charset=utf-8,' +
+      [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute(
+      'download',
+      `RadTeaching_ClinicalCompetency_Export_${new Date().toISOString().slice(0, 10)}.csv`
+    );
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'DATA_EXPORT_CSV',
+      'All Competency Records',
+      `Exported ${logs.length} clinical competency records to CSV.`
+    );
+    triggerToast('Clinical Competency & Audit CSV exported.');
+  };
+
+  const studentFormState = {
+    logMode,
+    setLogMode,
+    viewEntries,
+    setViewEntries,
+    quickCaseRole,
+    setQuickCaseRole,
+    quickCaseTakeaways,
+    setQuickCaseTakeaways,
+    examSearchQuery,
+    setExamSearchQuery,
+    selectedRegionFilter,
+    setSelectedRegionFilter,
+    selectedProcId,
+    setSelectedProcId,
+    selectedSiteId,
+    setSelectedSiteId,
+    datePerformed,
+    setDatePerformed,
+    patientRef,
+    setPatientRef,
+    execMode,
+    setExecMode,
+    viewsTaken,
+    setViewsTaken,
+    kvp,
+    setKvp,
+    mas,
+    setMas,
+    sid,
+    setSid,
+    gridMode,
+    setGridMode,
+    studentNotes,
+    setStudentNotes,
+    repeatRequired,
+    setRepeatRequired,
+    repeatReason,
+    setRepeatReason,
+    deIdCritiqueRef,
+    setDeIdCritiqueRef,
+    studentAttestChecked,
+    setStudentAttestChecked,
+    selectedCertId,
+    setSelectedCertId,
+    certCredentialNum,
+    setCertCredentialNum,
+    certIssueDate,
+    setCertIssueDate,
+    certExpDate,
+    setCertExpDate,
+    certSiteId,
+    setCertSiteId,
+  };
+
+  const proctorReviewState = {
+    reviewingLog,
+    setReviewingLog,
+    proctorDecision,
+    setProctorDecision,
+    proctorRating,
+    setProctorRating,
+    proctorNotes,
+    setProctorNotes,
+    proctorAttestChecked,
+    setProctorAttestChecked,
+    coveringTechId,
+    setCoveringTechId,
+    overallRating,
+    setOverallRating,
+    overallSummary,
+    setOverallSummary,
+    evaluationWeek,
+    setEvaluationWeek,
+    likertScores,
+    setLikertScores,
+  };
+
+  // Reusable Theme Toggle Control
+  const renderThemeToggle = (compact = false) => (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      className={`${
+        compact ? 'min-h-[38px] min-w-[38px] px-2.5' : 'px-3 py-1.5'
+      } rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 dark:bg-[#071c46] dark:hover:bg-sky-950/70 dark:border-sky-500/25 dark:text-sky-300 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0`}
+      title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+      aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+    >
+      {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-sky-700" />}
+      {!compact && <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>}
+    </button>
+  );
+
+  // ==========================================================================
+  // RENDER: FULL-SCREEN LOGIN PORTAL (DESKTOP SPLIT + MOBILE NATIVE)
+  // ==========================================================================
+  if (!currentUser) {
+    return (
+      <div className="min-h-[100dvh] w-full flex flex-col lg:grid lg:grid-cols-12 rad-canvas-bg text-slate-900 dark:text-slate-100">
+        {/* Left Full-Height Brand Showcase (Desktop Only) */}
+        <section className="hidden lg:flex lg:col-span-7 flex-col justify-between p-12 border-r border-slate-200 dark:border-sky-500/20">
+          <div className="flex items-center justify-between">
+            <RadManagementLogo size="lg" />
+          </div>
+
+          <div className="max-w-2xl space-y-8">
+            <div className="space-y-3">
+              <p className="text-sm font-semibold text-sky-700 dark:text-sky-400">
+                Clinical Competency Compliance &amp; Verification Engine
+              </p>
+              <h1 className="text-4xl xl:text-5xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight [text-wrap:balance]">
+                Unified Clinical Verification for Radiography Programs
+              </h1>
+              <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+                Real-time exam documentation, direct in-person proctor attestations, BLS/ACLS certification tracking, and multi-site compliance analytics.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-4 pt-2">
+              {[
+                {
+                  key: 'student' as RoleKey,
+                  title: 'Student Portal',
+                  desc: 'Log radiology exams, views, technical factors, and BLS/ACLS certs.',
+                  icon: Stethoscope,
+                },
+                {
+                  key: 'proctor' as RoleKey,
+                  title: 'Proctor / Lead',
+                  desc: 'Review assigned student exams, attest observation, or return for revision.',
+                  icon: UserCheck,
+                },
+                {
+                  key: 'admin' as RoleKey,
+                  title: 'Program Admin',
+                  desc: 'Monitor pacing alerts, site distributions, audit trails, and CSV exports.',
+                  icon: ShieldCheck,
+                },
+              ].map((card) => {
+                const Icon = card.icon;
+                const active = loginRoleTab === card.key;
+                return (
+                  <button
+                    key={card.key}
+                    type="button"
+                    onClick={() => handleSelectLoginRole(card.key)}
+                    className={`text-left p-5 rounded-xl border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-[#071c46] border-sky-500 dark:border-sky-400 shadow-md dark:shadow-[0_0_25px_rgba(56,189,248,0.2)]'
+                        : 'bg-white/75 dark:bg-[#071c46]/55 border-slate-200 dark:border-sky-500/20 hover:border-sky-400'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-5 h-5 mb-3 ${
+                        active ? 'text-sky-600 dark:text-sky-400' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    />
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">{card.title}</div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                      {card.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            © 2026 RADMANAGEMENT LLC · RadTeaching Clinical Education Suite
+          </div>
+        </section>
+
+        {/* Right Full-Height Sign-In Panel (Full-Screen on Mobile) */}
+        <section className="flex-1 lg:col-span-5 flex flex-col justify-between bg-white/95 dark:bg-[#071c46]/85 backdrop-blur-xl p-6 sm:p-10 lg:p-12">
+          <div className="flex items-center justify-between lg:justify-end gap-3 pb-4">
+            <div className="lg:hidden">
+              <RadManagementLogo size="sm" />
+            </div>
+            {renderThemeToggle()}
+          </div>
+
+          <div className="w-full max-w-md mx-auto my-auto space-y-6">
+            <div>
+              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Sign In to Portal</h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+                Sign in with Google for persistent cloud accounts, or launch a quick demo role.
+              </p>
+            </div>
+
+            {/* Live Firebase Google Account Sign-In */}
+            <button
+              type="button"
+              disabled={isGoogleAuthBusy}
+              onClick={handleGoogleSignIn}
+              className="w-full min-h-[48px] px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-[#041434] dark:hover:bg-[#061d4a] border-2 border-sky-500/60 dark:border-sky-400/60 text-slate-900 dark:text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-60"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                />
+              </svg>
+              <span>
+                {isGoogleAuthBusy ? 'Connecting to Firebase...' : 'Continue with Google Account'}
+              </span>
+            </button>
+
+            <div className="relative flex items-center py-0.5">
+              <div className="flex-grow border-t border-slate-200 dark:border-sky-500/20" />
+              <span className="shrink-0 mx-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-400">
+                Or Instant Demo Access
+              </span>
+              <div className="flex-grow border-t border-slate-200 dark:border-sky-500/20" />
+            </div>
+
+            {/* 3-Role Switcher */}
+            <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-[#041434] border border-slate-200 dark:border-sky-500/25">
+              {[
+                { key: 'student' as RoleKey, label: 'Student', icon: Stethoscope },
+                { key: 'proctor' as RoleKey, label: 'Proctor', icon: UserCheck },
+                { key: 'admin' as RoleKey, label: 'Admin', icon: ShieldCheck },
+              ].map((item) => {
+                const Icon = item.icon;
+                const active = loginRoleTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleSelectLoginRole(item.key)}
+                    className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                      active
+                        ? 'bg-gradient-to-r from-sky-600 to-blue-700 dark:from-sky-500 dark:to-blue-600 text-white shadow-sm dark:shadow-[0_0_15px_rgba(56,189,248,0.35)]'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="whitespace-nowrap">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-sky-800 dark:text-sky-300 mb-1.5">
+                  Institutional Email ({DEMO_USERS[loginRoleTab].role})
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-slate-50 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-sky-500 dark:focus:border-sky-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-sky-800 dark:text-sky-300 mb-1.5">
+                  Security PIN / Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-slate-50 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-sky-500 dark:focus:border-sky-400"
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#041434]/80 border border-slate-200 dark:border-sky-400/20 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+                <span className="truncate">
+                  Demo:{' '}
+                  <strong className="text-slate-900 dark:text-white">
+                    {DEMO_USERS[loginRoleTab].name}
+                  </strong>
+                </span>
+                <span className="text-sky-700 dark:text-sky-400 font-mono shrink-0">
+                  {DEMO_USERS[loginRoleTab].id}
+                </span>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full h-12 px-4 rounded-xl bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-500 hover:to-blue-600 text-white dark:from-sky-400 dark:to-blue-600 dark:hover:from-sky-300 dark:hover:to-blue-500 dark:text-[#041434] font-extrabold text-sm shadow-md dark:shadow-[0_0_25px_rgba(56,189,248,0.4)] transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Enter {DEMO_USERS[loginRoleTab].role} Portal</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
+
+          <footer className="lg:hidden pt-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            © 2026 RADMANAGEMENT LLC · RadTeaching
+          </footer>
+        </section>
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // SHARED COMPUTED PORTAL DATA
+  // ==========================================================================
+  const assignedPendingLogs = logs.filter(
+    (l) =>
+      l.status === 'Pending Proctor' &&
+      (l.assignedProctorId === currentUser.id || currentUser.role !== 'Proctor')
+  );
+  const unreadProctorNotifications = assignedPendingLogs.filter((l) => l.isNewNotification);
+
+  // Geolocation Rotation & Attendance Projections
+  const studentAssignment = rotationAssignments.find(
+    (a) => a.studentId === DEMO_USERS.student.id && a.active
+  );
+  const studentAssignedSite = clinicalSites.find((s) => s.id === studentAssignment?.siteId);
+  const studentShifts = attendanceRecords.filter((r) => r.studentId === DEMO_USERS.student.id);
+  const studentActiveShift = studentShifts.find((r) => r.status === 'Active');
+  const studentLatestShift = studentShifts[0];
+  const studentHourBank = computeClinicalHourBank(studentShifts);
+  const primaryStudentMakeUpRequests = makeUpRequests.filter(
+    (m) => m.studentId === DEMO_USERS.student.id
+  );
+
+  const proctorAttendanceRecords = attendanceRecords.filter((r) => r.proctorId === currentUser.id);
+  const proctorMakeUpRequests = makeUpRequests.filter((m) => m.proctorId === currentUser.id);
+  const unverifiedProctorShifts = proctorAttendanceRecords.filter(
+    (r) => !r.proctorVerified && r.status !== 'Missed'
+  ).length;
+
+  // Student-Scoped Clinical Modules & Admin Alert Counters
+  const primaryStudentPracticeCases = practiceCases.filter(
+    (p) => p.studentId === DEMO_USERS.student.id
+  );
+  const primaryStudentDosimetry = dosimetryReadings.filter(
+    (d) => d.studentId === DEMO_USERS.student.id
+  );
+  const primaryStudentOnboarding = onboardingCredentials.filter(
+    (c) => c.studentId === DEMO_USERS.student.id
+  );
+  const primaryStudentAssignedSurveys = surveyAssignments.filter(
+    (s) => s.studentId === DEMO_USERS.student.id && s.assigned
+  );
+  const primaryStudentWishlist = studentWishlists.find(
+    (w) => w.studentId === DEMO_USERS.student.id
+  );
+  const primaryStudentIncidents = incidentReports.filter(
+    (i) => i.reportedById === DEMO_USERS.student.id
+  );
+  const primaryStudentSelfEvaluations = studentSelfEvaluations.filter(
+    (e) => e.studentId === DEMO_USERS.student.id
+  );
+  const unreadInAppProctorCount = proctorInAppAlerts.filter((a) => {
+    if (a.deletedByUserIds?.[DEMO_USERS.proctor.id]) return false;
+    if (a.readByUserIds?.[DEMO_USERS.proctor.id]) return false;
+    const isSentByProctor =
+      a.senderId === DEMO_USERS.proctor.id || (a.senderRole === 'Proctor' && !a.senderId);
+    if (isSentByProctor) return false;
+    return a.unread;
+  }).length;
+  const totalUnreadProctorBadge = Math.max(
+    unreadProctorNotifications.length,
+    unreadInAppProctorCount
+  );
+  const effectiveStudentLabRegions = {
+    ...labClearedRegions,
+    ...(studentLabOverrides[DEMO_USERS.student.id] || {}),
+  };
+  const topPendingStudentLog = primaryStudentLogs.find((l) => l.status === 'Pending Proctor');
+
+  const filteredAdminLogs = logs.filter((l) => {
+    const q = adminSearch.trim().toLowerCase();
+    const matchesSite = adminSiteFilter === 'ALL' || l.siteId === adminSiteFilter;
+    const matchesSearch =
+      !q ||
+      l.procedureName.toLowerCase().includes(q) ||
+      l.siteName.toLowerCase().includes(q) ||
+      l.region.toLowerCase().includes(q) ||
+      l.studentName.toLowerCase().includes(q) ||
+      l.studentId.toLowerCase().includes(q) ||
+      l.patientRef.toLowerCase().includes(q);
+    return matchesSite && matchesSearch;
+  });
+
+  const renderToast = toastMessage && (
+    <div
+      className={`no-print fixed bottom-20 lg:bottom-5 right-4 left-4 sm:left-auto z-50 sm:max-w-md px-4 py-3 rounded-xl border shadow-2xl flex items-center gap-3 text-sm font-medium backdrop-blur-md ${
+        toastMessage.type === 'error'
+          ? 'bg-rose-50 border-rose-300 text-rose-900 dark:bg-rose-950/95 dark:border-rose-500 dark:text-rose-100'
+          : 'bg-white border-sky-400 text-slate-900 dark:bg-[#072154]/95 dark:border-sky-400 dark:text-sky-100 shadow-lg dark:shadow-[0_0_25px_rgba(56,189,248,0.35)]'
+      }`}
+    >
+      {toastMessage.type === 'error' ? (
+        <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
+      ) : (
+        <CheckCircle2 className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0" />
+      )}
+      <span>{toastMessage.msg}</span>
+    </div>
+  );
+
+  // Mobile Role Switcher Bottom Sheet
+  const renderMobileRoleSheet = mobileRoleSheetOpen && (
+    <div
+      className="fixed inset-0 z-50 bg-black/50 dark:bg-black/65 backdrop-blur-sm flex items-end justify-center"
+      onClick={() => setMobileRoleSheetOpen(false)}
+    >
+      <div
+        className="w-full max-w-md rounded-t-3xl bg-white dark:bg-[#071c46] border-t border-slate-200 dark:border-sky-400/35 p-5 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-sky-400/30 rounded-full mx-auto" />
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-base font-bold text-slate-900 dark:text-white">Switch Role Portal</div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Signed in as {currentUser.name} ({currentUser.id})
+            </p>
+          </div>
+          {renderThemeToggle()}
+        </div>
+
+        <div className="space-y-2">
+          {(['student', 'proctor', 'admin'] as RoleKey[]).map((rKey) => {
+            const u = DEMO_USERS[rKey];
+            const active = currentUser.role === u.role;
+            return (
+              <button
+                key={rKey}
+                type="button"
+                onClick={() => handleSwitchRole(rKey)}
+                className={`w-full min-h-[52px] px-4 rounded-2xl border flex items-center justify-between text-left cursor-pointer ${
+                  active
+                    ? 'bg-sky-50 border-sky-500 text-slate-900 dark:bg-sky-500/20 dark:border-sky-400 dark:text-white'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 dark:bg-[#041434] dark:border-sky-500/20 dark:text-slate-300'
+                }`}
+              >
+                <div>
+                  <div className="text-sm font-bold">{u.role} Mobile View</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">{u.name}</div>
+                </div>
+                {rKey === 'proctor' && unreadProctorNotifications.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-xs font-bold tabular-nums">
+                    {unreadProctorNotifications.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full min-h-[48px] rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 dark:bg-rose-950/70 dark:border-rose-500/40 dark:text-rose-200 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  // Reusable Mobile App Shell
+  const renderMobilePortalBody = () => (
+    <div className="flex flex-col h-full w-full rad-canvas-bg text-slate-900 dark:text-slate-100 overflow-hidden">
+      {/* Compact 56px Mobile Top App Bar */}
+      <header className="no-print sticky top-0 z-30 h-14 px-3.5 bg-white/95 dark:bg-[#041434]/95 backdrop-blur-md border-b border-slate-200 dark:border-sky-500/25 flex items-center justify-between gap-2 shrink-0">
+        <RadManagementLogo size="sm" compact />
+        <div className="flex items-center gap-1.5">
+          {renderThemeToggle(true)}
+          <button
+            type="button"
+            onClick={() => setMobileRoleSheetOpen(true)}
+            className="min-h-[38px] px-3 rounded-lg bg-slate-100 border border-slate-300 text-sky-800 dark:bg-[#071c46] dark:border-sky-500/35 dark:text-sky-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>{currentUser.role}</span>
+            {currentUser.role !== 'Proctor' && unreadProctorNotifications.length > 0 && (
+              <span className="w-2 h-2 rounded-full bg-rose-500" aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-slate-100 border border-slate-300 text-slate-700 dark:bg-[#071c46] dark:border-sky-500/25 dark:text-slate-300 cursor-pointer"
+            title="Sign Out"
+            aria-label="Sign Out"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Role-Specific Separate Mobile Views */}
+      {currentUser.role === 'Student' && (
+        <StudentMobileView
+          currentUser={currentUser}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          logs={primaryStudentLogs}
+          certRecords={certRecords}
+          assessments={primaryStudentAssessments}
+          practiceCases={primaryStudentPracticeCases}
+          dosimetryReadings={primaryStudentDosimetry}
+          onboardingCredentials={primaryStudentOnboarding}
+          clinicalSites={clinicalSites}
+          proctors={proctors}
+          scheduleEvents={scheduleEvents}
+          siteFilter={scheduleSiteFilter}
+          setSiteFilter={setScheduleSiteFilter}
+          assignedSurveys={primaryStudentAssignedSurveys}
+          sharedDocuments={sharedDocuments}
+          notifications={proctorInAppAlerts}
+          onMarkNotificationsRead={handleMarkAllInAppAlertsRead}
+          onMarkNotificationRead={handleMarkNotificationRead}
+          onReplyNotification={handleReplyNotification}
+          onDeleteNotification={handleDeleteNotification}
+          onSendNotification={handleSendNotification}
+          studentStats={studentStats}
+          hourBank={studentHourBank}
+          makeUpRequests={primaryStudentMakeUpRequests}
+          labClearedRegions={effectiveStudentLabRegions}
+          filteredRadiologyExams={filteredRadiologyExams}
+          assignment={studentAssignment}
+          assignedSite={studentAssignedSite}
+          activeShift={studentActiveShift}
+          latestShift={studentLatestShift}
+          gpsSimMode={gpsSimMode}
+          setGpsSimMode={setGpsSimMode}
+          onGeofenceCheckIn={handleGeofenceCheckIn}
+          onGeofenceCheckOut={handleGeofenceCheckOut}
+          onRequestMakeUpShift={handleRequestMakeUpShift}
+          onReportUnableToAttend={(ev) => setAbsenceModalEvent(ev)}
+          onReportUnableToAttendFromCheckIn={handleReportUnableToAttendFromCheckIn}
+          onSubmitEndOfSiteSurvey={handleSubmitEndOfSiteSurvey}
+          onOpenQrFastPass={() => setQrFastPassOpen(true)}
+          form={studentFormState}
+          onSubmitExam={handleStudentSubmit}
+          onSubmitCert={handleCertSubmit}
+          onResubmitRejected={handleResubmitRejected}
+          onAddPracticeCase={handleAddPracticeCase}
+          onAddDosimetryReading={handleAddDosimetryReading}
+          onAddOnboardingCredential={handleAddOnboardingCredential}
+          didacticCourses={didacticCourses}
+          studentWishlist={primaryStudentWishlist}
+          onSaveWishlist={handleSaveStudentWishlist}
+          incidentReports={primaryStudentIncidents}
+          onSubmitIncident={handleSubmitIncident}
+          selfEvaluations={primaryStudentSelfEvaluations}
+          onSubmitSelfEvaluation={handleSubmitSelfEvaluation}
+          customForms={customForms}
+          customFormSubmissions={customFormSubmissions}
+          onSubmitCustomForm={handleSubmitCustomForm}
+          partnerJobs={partnerJobs}
+          onExpressJobInterest={handleExpressJobInterest}
+        />
+      )}
+
+      {currentUser.role === 'Proctor' && (
+        <ProctorMobileView
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          currentUser={currentUser}
+          currentUserId={currentUser.id}
+          allLogs={logs}
+          assignedPendingLogs={assignedPendingLogs}
+          unreadProctorNotifications={unreadProctorNotifications}
+          proctorInAppAlerts={proctorInAppAlerts}
+          scheduledEvalAlerts={scheduledEvalAlerts}
+          onAcknowledgeEvalAlert={handleAcknowledgeEvalAlert}
+          onMarkAllInAppAlertsRead={handleMarkAllInAppAlertsRead}
+          onMarkNotificationRead={handleMarkNotificationRead}
+          onReplyNotification={handleReplyNotification}
+          onDeleteNotification={handleDeleteNotification}
+          onSendNotification={handleSendNotification}
+          assessments={assessments}
+          students={students}
+          proctors={proctors}
+          clinicalSites={clinicalSites}
+          scheduleEvents={scheduleEvents}
+          siteFilter={scheduleSiteFilter}
+          setSiteFilter={setScheduleSiteFilter}
+          coveringTechnologists={COVERING_TECHNOLOGISTS}
+          proctorAttendanceRecords={proctorAttendanceRecords}
+          makeUpRequests={proctorMakeUpRequests}
+          proctorStudentSearch={proctorStudentSearch}
+          setProctorStudentSearch={setProctorStudentSearch}
+          selectedAssessmentStudentId={selectedAssessmentStudentId}
+          setSelectedAssessmentStudentId={setSelectedAssessmentStudentId}
+          review={proctorReviewState}
+          onAcknowledgeNotifications={handleAcknowledgeNotifications}
+          onSubmitDecision={handleProctorDecisionSubmit}
+          onAddOverallAssessment={handleAddOverallAssessment}
+          onVerifyShift={handleProctorVerifyShift}
+          onBatchVerifyShifts={handleBatchVerifyShifts}
+          onReviewMakeUpShift={handleReviewMakeUpShift}
+          selfEvaluations={studentSelfEvaluations}
+          customForms={customForms}
+          customFormSubmissions={customFormSubmissions}
+          onSubmitCustomForm={handleSubmitCustomForm}
+          onSubmitIncident={handleSubmitIncident}
+        />
+      )}
+
+      {currentUser.role === 'Admin' && (
+        <AdminMobileView
+          currentUserId={currentUser.id}
+          adminName={currentUser.name}
+          logs={logs}
+          filteredAdminLogs={filteredAdminLogs}
+          assignedPendingLogs={assignedPendingLogs}
+          auditLogs={auditLogs}
+          assessments={assessments}
+          siteAnalytics={siteAnalytics}
+          studentStats={studentStats}
+          students={students}
+          proctors={proctors}
+          clinicalSites={clinicalSites}
+          rotationAssignments={rotationAssignments}
+          attendanceRecords={attendanceRecords}
+          makeUpRequests={makeUpRequests}
+          labClearedRegions={labClearedRegions}
+          studentLabOverrides={studentLabOverrides}
+          dosimetryReadings={dosimetryReadings}
+          remediationPlans={remediationPlans}
+          onboardingCredentials={onboardingCredentials}
+          scheduleEvents={scheduleEvents}
+          scheduleSiteFilter={scheduleSiteFilter}
+          setScheduleSiteFilter={setScheduleSiteFilter}
+          emailTemplates={emailTemplates}
+          dispatchedEmails={dispatchedEmails}
+          surveyAssignments={surveyAssignments}
+          sharedDocuments={sharedDocuments}
+          scheduledEvalAlerts={scheduledEvalAlerts}
+          clinicalRules={clinicalRules}
+          rolePermissions={rolePermissions}
+          adminSearch={adminSearch}
+          setAdminSearch={setAdminSearch}
+          adminSiteFilter={adminSiteFilter}
+          setAdminSiteFilter={setAdminSiteFilter}
+          adminNoteDrafts={adminNoteDrafts}
+          setAdminNoteDrafts={setAdminNoteDrafts}
+          selectedAssessmentStudentId={selectedAssessmentStudentId}
+          setSelectedAssessmentStudentId={setSelectedAssessmentStudentId}
+          overallRating={overallRating}
+          setOverallRating={setOverallRating}
+          overallSummary={overallSummary}
+          setOverallSummary={setOverallSummary}
+          onOpenAssignProctorModal={(ev) => setAssignProctorModalEvent(ev)}
+          onRunAutoScheduler={handleRunAutoScheduler}
+          onCreateAdHocSchedule={handleCreateAdHocSchedule}
+          onToggleSiteTag={handleToggleSiteTag}
+          onUpdateSiteCapacity={handleUpdateSiteCapacity}
+          onToggleSurveyAssigned={handleToggleSurveyAssigned}
+          onAssignNewSurvey={handleAssignNewSurvey}
+          onSyncAutoSurveys={handleSyncAutoSurveys}
+          onManualDispatchEmail={handleManualDispatchEmail}
+          onCreateEmailTemplate={handleCreateEmailTemplate}
+          onAddSharedDocument={handleAddSharedDocument}
+          onUpdateProctorCredentials={handleUpdateProctorCredentials}
+          onUpdateStudentDemographics={handleUpdateStudentDemographics}
+          onCreateEvalAlert={handleCreateEvalAlert}
+          onToggleEvalAlert={handleToggleEvalAlert}
+          onDeleteEvalAlert={handleDeleteEvalAlert}
+          onToggleClinicalRule={handleToggleClinicalRule}
+          onCreateClinicalRule={handleCreateClinicalRule}
+          onToggleRolePermission={handleToggleRolePermission}
+          onSaveAdminNote={handleSaveAdminNote}
+          onAddOverallAssessment={handleAddOverallAssessment}
+          onSaveAssignment={handleSaveRotationAssignment}
+          onRemoveAssignment={handleRemoveRotationAssignment}
+          onToggleLabRegion={handleToggleLabRegion}
+          onResetStudentLabOverrides={handleResetStudentLabOverrides}
+          onReviewMakeUpShift={handleReviewMakeUpShift}
+          onCreateRemediationPlan={handleCreateRemediationPlan}
+          onUpdateRemediationStatus={handleUpdateRemediationStatus}
+          onAuditReportGenerated={handleAuditReportGenerated}
+          onExportCSV={handleExportCSV}
+          onCreateStudent={handleCreateStudent}
+          onUpdateStudent={handleUpdateStudent}
+          onCreateProctor={handleCreateProctor}
+          onUpdateProctor={handleUpdateProctor}
+          onCreateSite={handleCreateSite}
+          onUpdateSite={handleUpdateSite}
+          onAssignStudentRole={handleAssignStudentRole}
+          onAssignProctorSite={handleAssignProctorSite}
+          slotRequests={slotRequests}
+          slotResponses={slotResponses}
+          onCreateSlotRequest={handleCreateSlotRequest}
+          onSimulateCoordinatorResponse={handleSimulateCoordinatorResponse}
+          onApplySlotResponseToScheduler={handleApplySlotResponseToScheduler}
+          studentWishlists={studentWishlists}
+          incidentReports={incidentReports}
+          onUpdateIncidentStatus={handleUpdateIncidentStatus}
+          studentSelfEvaluations={studentSelfEvaluations}
+          didacticCourses={didacticCourses}
+          onToggleDidacticCourse={handleToggleDidacticCourse}
+          customForms={customForms}
+          customFormSubmissions={customFormSubmissions}
+          onCreateCustomForm={handleCreateCustomForm}
+          onToggleCustomFormActive={handleToggleCustomFormActive}
+          onSimulateEmailOpen={handleSimulateEmailOpen}
+          onUpdateSiteHonorarium={handleUpdateSiteHonorarium}
+          cohortOutcomes={cohortOutcomes}
+          partnerJobs={partnerJobs}
+          onAddCohortOutcome={handleAddCohortOutcome}
+          onCreatePartnerJob={handleCreatePartnerJob}
+          notifications={proctorInAppAlerts}
+          onMarkAllNotificationsRead={handleMarkAllInAppAlertsRead}
+          onMarkNotificationRead={handleMarkNotificationRead}
+          onReplyNotification={handleReplyNotification}
+          onDeleteNotification={handleDeleteNotification}
+          onSendNotification={handleSendNotification}
+        />
+      )}
+    </div>
+  );
+
+  const renderGlobalModals = (
+    <>
+      <QrFastPassModal
+        isOpen={qrFastPassOpen}
+        onClose={() => setQrFastPassOpen(false)}
+        topPendingLog={topPendingStudentLog}
+        studentName={DEMO_USERS.student.name}
+        onVerifyWithPin={handleQrFastPassVerify}
+      />
+      <StudentAbsenceModal
+        event={absenceModalEvent}
+        onClose={() => setAbsenceModalEvent(null)}
+        onConfirmAbsence={handleConfirmStudentAbsence}
+      />
+      <AssignProctorModal
+        event={assignProctorModalEvent}
+        proctors={proctors}
+        onClose={() => setAssignProctorModalEvent(null)}
+        onAssignProctor={handleAssignProctorToScheduleEvent}
+      />
+    </>
+  );
+
+  // ==========================================================================
+  // RENDER MODE 1: NATIVE FULL-SCREEN MOBILE VIEW (< 640px, Tablet Removed)
+  // ==========================================================================
+  if (isMobileViewport) {
+    return (
+      <div className="w-full h-[100dvh] flex flex-col overflow-hidden bg-slate-100 dark:bg-[#041434]">
+        {renderToast}
+        {renderMobilePortalBody()}
+        {renderMobileRoleSheet}
+        {renderGlobalModals}
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // RENDER MODE 2: DESKTOP INTERACTIVE MOBILE VIEW PREVIEW
+  // ==========================================================================
+  if (viewMode === 'mobile') {
+    return (
+      <div className="w-full h-screen flex flex-col rad-canvas-bg text-slate-900 dark:text-slate-100 overflow-hidden">
+        {renderToast}
+        {/* Slim Desktop Preview Toolbar */}
+        <header className="no-print h-14 px-6 bg-white/95 dark:bg-[#041434]/95 border-b border-slate-200 dark:border-sky-500/25 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-4">
+            <RadManagementLogo size="sm" compact />
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Mobile View ·{' '}
+              <strong className="text-sky-700 dark:text-sky-300">{currentUser.role} Portal</strong>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {/* Role Switcher */}
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#071c46] p-1 rounded-lg border border-slate-200 dark:border-sky-500/25">
+              {(['student', 'proctor', 'admin'] as RoleKey[]).map((rKey) => {
+                const u = DEMO_USERS[rKey];
+                const isCurrent = currentUser.role === u.role;
+                return (
+                  <button
+                    key={rKey}
+                    type="button"
+                    onClick={() => handleSwitchRole(rKey)}
+                    className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                      isCurrent
+                        ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434]'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    {u.role}
+                  </button>
+                );
+              })}
+            </div>
+
+            {renderThemeToggle()}
+
+            {/* Desktop vs Mobile View Toggle */}
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#071c46] p-1 rounded-lg border border-slate-200 dark:border-sky-500/25">
+              <button
+                type="button"
+                onClick={() => setViewMode('desktop')}
+                className="px-3 py-1 rounded-md text-xs font-bold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white flex items-center gap-1.5 cursor-pointer"
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>Full Screen</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('mobile')}
+                className="px-3 py-1 rounded-md text-xs font-bold bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Mobile View</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Full-Height Mobile Viewport Container */}
+        <div className="flex-1 min-h-0 flex items-center justify-center p-4">
+          <div className="w-[412px] h-full max-h-[860px] rounded-[32px] border-2 border-slate-300 dark:border-sky-400/40 shadow-2xl dark:shadow-[0_0_60px_rgba(2,132,199,0.3)] overflow-hidden flex flex-col bg-slate-100 dark:bg-[#041434]">
+            {renderMobilePortalBody()}
+          </div>
+        </div>
+        {renderMobileRoleSheet}
+        {renderGlobalModals}
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // RENDER MODE 3: FULL-SCREEN DESKTOP WORKSTATION (NO SIDE PANEL — TOP BAR)
+  // ==========================================================================
+  return (
+    <div className="min-h-screen w-full flex flex-col rad-canvas-bg text-slate-900 dark:text-slate-100">
+      {renderToast}
+      {renderGlobalModals}
+
+      {/* Full-Width Single-Row Desktop Top Header Bar (Side Panel Removed) */}
+      <header className="no-print sticky top-0 z-30 min-h-16 px-4 lg:px-6 py-2 bg-white/95 dark:bg-[#041434]/95 border-b border-slate-200 dark:border-sky-500/20 backdrop-blur-md flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-4 min-w-0">
+          <RadManagementLogo size="sm" compact />
+          <div className="hidden md:block pl-3 border-l border-slate-200 dark:border-sky-500/20 min-w-0">
+            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+              {currentUser.name}
+            </div>
+            <div className="text-[11px] text-sky-700 dark:text-sky-400 truncate">
+              {currentUser.clinicalRole || currentUser.role} · {currentUser.id}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {/* Demo Role Switcher */}
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#071c46] border border-slate-200 dark:border-sky-500/25">
+            {(['student', 'proctor', 'admin'] as RoleKey[]).map((rKey) => {
+              const u = DEMO_USERS[rKey];
+              const isCurrent = currentUser.role === u.role;
+              return (
+                <button
+                  key={rKey}
+                  type="button"
+                  onClick={() => handleSwitchRole(rKey)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                    isCurrent
+                      ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434]'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  <span>{u.role}</span>
+                  {rKey === 'proctor' && totalUnreadProctorBadge > 0 && (
+                    <span className="px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
+                      {totalUnreadProctorBadge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {renderThemeToggle()}
+
+          {/* Desktop / Mobile View Switcher */}
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#071c46] p-1 rounded-lg border border-slate-200 dark:border-sky-500/25">
+            <button
+              type="button"
+              onClick={() => setViewMode('desktop')}
+              className="px-2.5 py-1.5 rounded-md text-xs font-bold bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>Full Screen</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('mobile')}
+              className="px-2.5 py-1.5 rounded-md text-xs font-bold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Mobile View</span>
+            </button>
+          </div>
+
+          {currentUser.role === 'Student' && (
+            <button
+              type="button"
+              onClick={() => setQrFastPassOpen(true)}
+              className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-500 hover:to-blue-600 text-white dark:from-sky-400 dark:to-blue-600 dark:hover:from-sky-300 dark:hover:to-blue-500 dark:text-[#041434] font-extrabold text-xs flex items-center gap-1.5 shadow-sm dark:shadow-[0_0_20px_rgba(56,189,248,0.3)] cursor-pointer whitespace-nowrap"
+            >
+              <QrCode className="w-4 h-4" />
+              <span>QR Fast-Pass</span>
+            </button>
+          )}
+
+          {currentUser.role === 'Admin' && (
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-sky-600 to-blue-700 text-white dark:from-sky-400 dark:to-blue-600 dark:text-[#041434] font-extrabold text-xs flex items-center gap-1.5 shadow-sm dark:shadow-[0_0_20px_rgba(56,189,248,0.3)] cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              <span>Export CSV</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 border border-slate-200 hover:border-rose-300 text-slate-700 hover:text-rose-700 dark:bg-sky-950/70 dark:hover:bg-rose-950/70 dark:border-sky-500/25 dark:hover:border-rose-500/40 dark:text-slate-200 dark:hover:text-rose-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            title="Sign Out"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Sign Out</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Full-Width Role Workspace Body */}
+      <main className="flex-1 w-full max-w-[1600px] mx-auto p-4 lg:p-6">
+        {currentUser.role === 'Student' && (
+          <StudentDesktopView
+            currentUser={currentUser}
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            expandedSection={expandedSection}
+            logs={primaryStudentLogs}
+            certRecords={certRecords}
+            assessments={primaryStudentAssessments}
+            practiceCases={primaryStudentPracticeCases}
+            dosimetryReadings={primaryStudentDosimetry}
+            onboardingCredentials={primaryStudentOnboarding}
+            clinicalSites={clinicalSites}
+            proctors={proctors}
+            scheduleEvents={scheduleEvents}
+            siteFilter={scheduleSiteFilter}
+            setSiteFilter={setScheduleSiteFilter}
+            assignedSurveys={primaryStudentAssignedSurveys}
+            sharedDocuments={sharedDocuments}
+            notifications={proctorInAppAlerts}
+            onMarkNotificationsRead={handleMarkAllInAppAlertsRead}
+            onMarkNotificationRead={handleMarkNotificationRead}
+            onReplyNotification={handleReplyNotification}
+            onDeleteNotification={handleDeleteNotification}
+            onSendNotification={handleSendNotification}
+            studentStats={studentStats}
+            hourBank={studentHourBank}
+            makeUpRequests={primaryStudentMakeUpRequests}
+            labClearedRegions={effectiveStudentLabRegions}
+            filteredRadiologyExams={filteredRadiologyExams}
+            assignment={studentAssignment}
+            assignedSite={studentAssignedSite}
+            activeShift={studentActiveShift}
+            latestShift={studentLatestShift}
+            gpsSimMode={gpsSimMode}
+            setGpsSimMode={setGpsSimMode}
+            onGeofenceCheckIn={handleGeofenceCheckIn}
+            onGeofenceCheckOut={handleGeofenceCheckOut}
+            onRequestMakeUpShift={handleRequestMakeUpShift}
+            onReportUnableToAttend={(ev) => setAbsenceModalEvent(ev)}
+            onReportUnableToAttendFromCheckIn={handleReportUnableToAttendFromCheckIn}
+            onSubmitEndOfSiteSurvey={handleSubmitEndOfSiteSurvey}
+            form={studentFormState}
+            onSubmitExam={handleStudentSubmit}
+            onSubmitCert={handleCertSubmit}
+            onResubmitRejected={handleResubmitRejected}
+            onAddPracticeCase={handleAddPracticeCase}
+            onAddDosimetryReading={handleAddDosimetryReading}
+            onAddOnboardingCredential={handleAddOnboardingCredential}
+            didacticCourses={didacticCourses}
+            studentWishlist={primaryStudentWishlist}
+            onSaveWishlist={handleSaveStudentWishlist}
+            incidentReports={primaryStudentIncidents}
+            onSubmitIncident={handleSubmitIncident}
+            selfEvaluations={primaryStudentSelfEvaluations}
+            onSubmitSelfEvaluation={handleSubmitSelfEvaluation}
+            customForms={customForms}
+            customFormSubmissions={customFormSubmissions}
+            onSubmitCustomForm={handleSubmitCustomForm}
+            partnerJobs={partnerJobs}
+            onExpressJobInterest={handleExpressJobInterest}
+          />
+        )}
+
+        {currentUser.role === 'Proctor' && (
+          <ProctorDesktopView
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            expandedSection={expandedSection}
+            currentUser={currentUser}
+            currentUserId={currentUser.id}
+            allLogs={logs}
+            assignedPendingLogs={assignedPendingLogs}
+            unreadProctorNotifications={unreadProctorNotifications}
+            proctorInAppAlerts={proctorInAppAlerts}
+            scheduledEvalAlerts={scheduledEvalAlerts}
+            onAcknowledgeEvalAlert={handleAcknowledgeEvalAlert}
+            onMarkAllInAppAlertsRead={handleMarkAllInAppAlertsRead}
+            onMarkNotificationRead={handleMarkNotificationRead}
+            onReplyNotification={handleReplyNotification}
+            onDeleteNotification={handleDeleteNotification}
+            onSendNotification={handleSendNotification}
+            assessments={assessments}
+            students={students}
+            proctors={proctors}
+            clinicalSites={clinicalSites}
+            scheduleEvents={scheduleEvents}
+            siteFilter={scheduleSiteFilter}
+            setSiteFilter={setScheduleSiteFilter}
+            coveringTechnologists={COVERING_TECHNOLOGISTS}
+            proctorAttendanceRecords={proctorAttendanceRecords}
+            makeUpRequests={proctorMakeUpRequests}
+            proctorStudentSearch={proctorStudentSearch}
+            setProctorStudentSearch={setProctorStudentSearch}
+            selectedAssessmentStudentId={selectedAssessmentStudentId}
+            setSelectedAssessmentStudentId={setSelectedAssessmentStudentId}
+            review={proctorReviewState}
+            onAcknowledgeNotifications={handleAcknowledgeNotifications}
+            onSubmitDecision={handleProctorDecisionSubmit}
+            onAddOverallAssessment={handleAddOverallAssessment}
+            onVerifyShift={handleProctorVerifyShift}
+            onBatchVerifyShifts={handleBatchVerifyShifts}
+            onReviewMakeUpShift={handleReviewMakeUpShift}
+            selfEvaluations={studentSelfEvaluations}
+            customForms={customForms}
+            customFormSubmissions={customFormSubmissions}
+            onSubmitCustomForm={handleSubmitCustomForm}
+            onSubmitIncident={handleSubmitIncident}
+          />
+        )}
+
+        {currentUser.role === 'Admin' && (
+          <AdminDesktopView
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            adminSubTab={adminSubTab}
+            setAdminSubTab={setAdminSubTab}
+            currentUserId={currentUser.id}
+            adminName={currentUser.name}
+            logs={logs}
+            filteredAdminLogs={filteredAdminLogs}
+            assignedPendingLogs={assignedPendingLogs}
+            auditLogs={auditLogs}
+            assessments={assessments}
+            siteAnalytics={siteAnalytics}
+            studentStats={studentStats}
+            students={students}
+            proctors={proctors}
+            clinicalSites={clinicalSites}
+            rotationAssignments={rotationAssignments}
+            attendanceRecords={attendanceRecords}
+            makeUpRequests={makeUpRequests}
+            labClearedRegions={labClearedRegions}
+            studentLabOverrides={studentLabOverrides}
+            dosimetryReadings={dosimetryReadings}
+            remediationPlans={remediationPlans}
+            onboardingCredentials={onboardingCredentials}
+            scheduleEvents={scheduleEvents}
+            scheduleSiteFilter={scheduleSiteFilter}
+            setScheduleSiteFilter={setScheduleSiteFilter}
+            emailTemplates={emailTemplates}
+            dispatchedEmails={dispatchedEmails}
+            surveyAssignments={surveyAssignments}
+            sharedDocuments={sharedDocuments}
+            scheduledEvalAlerts={scheduledEvalAlerts}
+            clinicalRules={clinicalRules}
+            rolePermissions={rolePermissions}
+            adminSearch={adminSearch}
+            setAdminSearch={setAdminSearch}
+            adminSiteFilter={adminSiteFilter}
+            setAdminSiteFilter={setAdminSiteFilter}
+            adminNoteDrafts={adminNoteDrafts}
+            setAdminNoteDrafts={setAdminNoteDrafts}
+            selectedAssessmentStudentId={selectedAssessmentStudentId}
+            setSelectedAssessmentStudentId={setSelectedAssessmentStudentId}
+            overallRating={overallRating}
+            setOverallRating={setOverallRating}
+            overallSummary={overallSummary}
+            setOverallSummary={setOverallSummary}
+            onOpenAssignProctorModal={(ev) => setAssignProctorModalEvent(ev)}
+            onRunAutoScheduler={handleRunAutoScheduler}
+            onCreateAdHocSchedule={handleCreateAdHocSchedule}
+            onToggleSiteTag={handleToggleSiteTag}
+            onUpdateSiteCapacity={handleUpdateSiteCapacity}
+            onToggleSurveyAssigned={handleToggleSurveyAssigned}
+            onAssignNewSurvey={handleAssignNewSurvey}
+            onSyncAutoSurveys={handleSyncAutoSurveys}
+            onManualDispatchEmail={handleManualDispatchEmail}
+            onCreateEmailTemplate={handleCreateEmailTemplate}
+            onAddSharedDocument={handleAddSharedDocument}
+            onUpdateProctorCredentials={handleUpdateProctorCredentials}
+            onUpdateStudentDemographics={handleUpdateStudentDemographics}
+            onCreateEvalAlert={handleCreateEvalAlert}
+            onToggleEvalAlert={handleToggleEvalAlert}
+            onDeleteEvalAlert={handleDeleteEvalAlert}
+            onToggleClinicalRule={handleToggleClinicalRule}
+            onCreateClinicalRule={handleCreateClinicalRule}
+            onToggleRolePermission={handleToggleRolePermission}
+            onSaveAdminNote={handleSaveAdminNote}
+            onAddOverallAssessment={handleAddOverallAssessment}
+            onSaveAssignment={handleSaveRotationAssignment}
+            onRemoveAssignment={handleRemoveRotationAssignment}
+            onToggleLabRegion={handleToggleLabRegion}
+            onResetStudentLabOverrides={handleResetStudentLabOverrides}
+            onReviewMakeUpShift={handleReviewMakeUpShift}
+            onCreateRemediationPlan={handleCreateRemediationPlan}
+            onUpdateRemediationStatus={handleUpdateRemediationStatus}
+            onAuditReportGenerated={handleAuditReportGenerated}
+            onCreateStudent={handleCreateStudent}
+            onUpdateStudent={handleUpdateStudent}
+            onCreateProctor={handleCreateProctor}
+            onUpdateProctor={handleUpdateProctor}
+            onCreateSite={handleCreateSite}
+            onUpdateSite={handleUpdateSite}
+            onAssignStudentRole={handleAssignStudentRole}
+            onAssignProctorSite={handleAssignProctorSite}
+            slotRequests={slotRequests}
+            slotResponses={slotResponses}
+            onCreateSlotRequest={handleCreateSlotRequest}
+            onSimulateCoordinatorResponse={handleSimulateCoordinatorResponse}
+            onApplySlotResponseToScheduler={handleApplySlotResponseToScheduler}
+            studentWishlists={studentWishlists}
+            incidentReports={incidentReports}
+            onUpdateIncidentStatus={handleUpdateIncidentStatus}
+            studentSelfEvaluations={studentSelfEvaluations}
+            didacticCourses={didacticCourses}
+            onToggleDidacticCourse={handleToggleDidacticCourse}
+            customForms={customForms}
+            customFormSubmissions={customFormSubmissions}
+            onCreateCustomForm={handleCreateCustomForm}
+            onToggleCustomFormActive={handleToggleCustomFormActive}
+            onSimulateEmailOpen={handleSimulateEmailOpen}
+            onUpdateSiteHonorarium={handleUpdateSiteHonorarium}
+            cohortOutcomes={cohortOutcomes}
+            partnerJobs={partnerJobs}
+            onAddCohortOutcome={handleAddCohortOutcome}
+            onCreatePartnerJob={handleCreatePartnerJob}
+            notifications={proctorInAppAlerts}
+            onMarkAllNotificationsRead={handleMarkAllInAppAlertsRead}
+            onMarkNotificationRead={handleMarkNotificationRead}
+            onReplyNotification={handleReplyNotification}
+            onDeleteNotification={handleDeleteNotification}
+            onSendNotification={handleSendNotification}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,498 @@
+import { User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { AuditEvent, ClinicalSite, CompetencyLog, SharedDocumentItem } from '../types';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  db,
+  handleFirestoreError,
+  OperationType,
+  storage,
+} from './firebase';
+
+export type WorkspaceModuleKey =
+  | 'roster'
+  | 'schedules'
+  | 'attendance'
+  | 'assessments'
+  | 'compliance'
+  | 'config'
+  | 'notifications';
+
+export interface CloudUserProfile {
+  uid: string;
+  displayName: string;
+  role: 'Student' | 'Proctor' | 'Admin';
+  clinicalRole?: string;
+  portalRecordId: string;
+  cohort?: string;
+  assignedSiteCode?: string;
+  photoURL?: string;
+}
+
+export interface UploadedCloudDocument {
+  id: string;
+  title: string;
+  category: string;
+  audience: string;
+  siteId?: string;
+  fileName: string;
+  mimeType: 'application/pdf' | 'image/jpeg' | 'image/png' | 'image/webp' | 'text/plain';
+  fileSizeBytes: number;
+  storagePath?: string;
+  downloadUrl?: string;
+  visibility: 'program' | 'private';
+  uploadedByName: string;
+}
+
+const ALLOWED_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'text/plain',
+]);
+
+export function sanitizeDocId(raw: string, maxLen = 64): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_\-]/g, '-').replace(/-+/g, '-').slice(0, maxLen);
+  return cleaned.length > 0 ? cleaned : `DOC-${Date.now()}`;
+}
+
+function clampString(val: string | undefined | null, maxLen: number, fallback = ''): string {
+  const str = (val ?? fallback).toString().trim();
+  return str.length > maxLen ? str.slice(0, maxLen) : str;
+}
+
+/**
+ * Strip undefined values recursively so Firestore writes always succeed cleanly.
+ */
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+export async function ensureCloudUserAccount(user: User): Promise<{
+  profile: CloudUserProfile;
+  isAdminAccount: boolean;
+}> {
+  const uid = sanitizeDocId(user.uid, 128);
+  const userPath = `users/${uid}`;
+  const privatePath = `users/${uid}/private/info`;
+  const workspacePath = `workspaces/${uid}`;
+  const isBootstrappedAdmin =
+    Boolean(user.emailVerified) &&
+    (user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+
+  let profile: CloudUserProfile;
+
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (snap.exists()) {
+      const data = snap.data() as Partial<CloudUserProfile>;
+      profile = {
+        uid,
+        displayName: clampString(data.displayName || user.displayName, 120, 'RadTeaching User'),
+        role: isBootstrappedAdmin
+          ? 'Admin'
+          : data.role === 'Admin' || data.role === 'Proctor' || data.role === 'Student'
+          ? data.role
+          : 'Student',
+        clinicalRole: data.clinicalRole,
+        portalRecordId: sanitizeDocId(
+          data.portalRecordId || (isBootstrappedAdmin ? 'ADM-001' : 'STU-402'),
+          64
+        ),
+        cohort: data.cohort,
+        assignedSiteCode: data.assignedSiteCode,
+        photoURL: data.photoURL || user.photoURL || undefined,
+      };
+    } else {
+      const role: 'Student' | 'Proctor' | 'Admin' = isBootstrappedAdmin ? 'Admin' : 'Student';
+      profile = {
+        uid,
+        displayName: clampString(user.displayName, 120, 'RadTeaching User'),
+        role,
+        clinicalRole: isBootstrappedAdmin ? 'Program Director' : 'Clinical Student',
+        portalRecordId: isBootstrappedAdmin ? 'ADM-001' : 'STU-402',
+        cohort: isBootstrappedAdmin ? 'Administration' : 'Class of 2027 - Cohort A',
+        assignedSiteCode: isBootstrappedAdmin ? 'ALL' : 'NYU',
+        photoURL: clampString(user.photoURL, 512) || undefined,
+      };
+      const createPayload: Record<string, unknown> = {
+        uid: profile.uid,
+        displayName: profile.displayName,
+        role: profile.role,
+        portalRecordId: profile.portalRecordId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (profile.clinicalRole) createPayload.clinicalRole = clampString(profile.clinicalRole, 64);
+      if (profile.cohort) createPayload.cohort = clampString(profile.cohort, 80);
+      if (profile.assignedSiteCode) {
+        createPayload.assignedSiteCode = clampString(profile.assignedSiteCode, 32);
+      }
+      if (profile.photoURL) createPayload.photoURL = clampString(profile.photoURL, 512);
+
+      await setDoc(doc(db, 'users', uid), createPayload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, userPath);
+  }
+
+  // Ensure isolated PII subcollection document exists
+  try {
+    const privateSnap = await getDoc(doc(db, 'users', uid, 'private', 'info'));
+    if (!privateSnap.exists()) {
+      await setDoc(doc(db, 'users', uid, 'private', 'info'), {
+        ownerUid: uid,
+        email: clampString(user.email, 160, 'user@radteaching.org'),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, privatePath);
+  }
+
+  // Ensure user's synced workspace root document exists
+  try {
+    const wsSnap = await getDoc(doc(db, 'workspaces', uid));
+    if (!wsSnap.exists()) {
+      await setDoc(doc(db, 'workspaces', uid), {
+        ownerUid: uid,
+        activeRoleView: profile.role,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, workspacePath);
+  }
+
+  return {
+    profile,
+    isAdminAccount: isBootstrappedAdmin || profile.role === 'Admin',
+  };
+}
+
+export async function loadWorkspaceModules(uid: string): Promise<{
+  modules: Partial<Record<WorkspaceModuleKey, Record<string, unknown>>>;
+  existingKeys: Set<WorkspaceModuleKey>;
+}> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const path = `workspaces/${safeUid}/modules`;
+  try {
+    const q = query(
+      collection(db, 'workspaces', safeUid, 'modules'),
+      where('ownerUid', '==', safeUid),
+      limit(10)
+    );
+    const snap = await getDocs(q);
+    const modules: Partial<Record<WorkspaceModuleKey, Record<string, unknown>>> = {};
+    const existingKeys = new Set<WorkspaceModuleKey>();
+    snap.forEach((docSnap) => {
+      const key = docSnap.id as WorkspaceModuleKey;
+      const raw = docSnap.data();
+      if (raw && typeof raw.data === 'object' && raw.data !== null) {
+        modules[key] = raw.data as Record<string, unknown>;
+        existingKeys.add(key);
+      }
+    });
+    return { modules, existingKeys };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveWorkspaceModule(
+  uid: string,
+  moduleKey: WorkspaceModuleKey,
+  data: Record<string, unknown>,
+  existingKeys: Set<WorkspaceModuleKey>
+): Promise<void> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const docRef = doc(db, 'workspaces', safeUid, 'modules', moduleKey);
+  const path = `workspaces/${safeUid}/modules/${moduleKey}`;
+  const cleanedData = stripUndefinedDeep(data);
+
+  try {
+    if (existingKeys.has(moduleKey)) {
+      await updateDoc(docRef, {
+        data: cleanedData,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        ownerUid: safeUid,
+        moduleKey,
+        data: cleanedData,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      existingKeys.add(moduleKey);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function appendAuditEventToCloud(uid: string, event: AuditEvent): Promise<void> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const eventId = sanitizeDocId(event.id, 64);
+  const path = `auditLogs/${eventId}`;
+  const validRole: 'Student' | 'Proctor' | 'Admin' =
+    event.role === 'Admin' || event.role === 'Proctor' ? event.role : 'Student';
+
+  try {
+    await setDoc(doc(db, 'auditLogs', eventId), {
+      id: eventId,
+      actorUid: safeUid,
+      actorName: clampString(event.actor, 120, 'Portal User'),
+      actorRole: validRole,
+      action: clampString(event.action, 80, 'PORTAL_ACTION'),
+      target: clampString(event.target, 200, 'System'),
+      details: clampString(event.details, 1500, 'Logged action'),
+      timestampLabel: clampString(event.timestamp, 64, new Date().toISOString()),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function syncCompetencyLogToCloud(uid: string, log: CompetencyLog): Promise<void> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const logId = sanitizeDocId(log.id, 64);
+  const path = `competencyLogs/${logId}`;
+  try {
+    const refDoc = doc(db, 'competencyLogs', logId);
+    const snap = await getDoc(refDoc);
+    const status: 'Pending Proctor' | 'Verified' | 'Rejected' =
+      log.status === 'Verified' || log.status === 'Rejected' ? log.status : 'Pending Proctor';
+    const compactPayload = stripUndefinedDeep({
+      procedureId: log.procedureId,
+      reqType: log.reqType,
+      mode: log.mode,
+      patientRef: log.patientRef,
+      datePerformed: log.datePerformed,
+      proctorName: log.proctorName,
+      repeatRequired: Boolean(log.repeatRequired),
+    });
+
+    if (snap.exists()) {
+      await updateDoc(refDoc, {
+        status,
+        proctorNotes: clampString(log.proctorNotes, 1000),
+        payload: compactPayload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(refDoc, {
+        id: logId,
+        ownerUid: safeUid,
+        studentId: clampString(log.studentId, 64, 'STU-402'),
+        studentName: clampString(log.studentName, 120, 'Student'),
+        siteId: clampString(log.siteId, 64, 'SITE-NYU'),
+        siteName: clampString(log.siteName, 140, 'Clinical Site'),
+        procedureName: clampString(log.procedureName, 160, 'Radiology Exam'),
+        region: clampString(log.region, 64, 'Chest'),
+        status,
+        proctorNotes: clampString(log.proctorNotes, 1000),
+        adminNote: clampString(log.adminNotes, 1000),
+        attachmentFileName: clampString(log.deIdCritiqueRef, 180),
+        payload: compactPayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncClinicalSiteToCloud(uid: string, site: ClinicalSite): Promise<void> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const siteId = sanitizeDocId(site.id, 64);
+  const path = `clinicalSites/${siteId}`;
+  try {
+    const refDoc = doc(db, 'clinicalSites', siteId);
+    const snap = await getDoc(refDoc);
+    const baseData = {
+      id: siteId,
+      code: clampString(site.code, 32, 'SITE'),
+      name: clampString(site.name, 140, 'Clinical Affiliate'),
+      address: clampString(site.address, 240),
+      type: clampString(site.type, 80, 'Clinical Site'),
+      lat: Number.isFinite(site.lat) ? site.lat : 40.7421,
+      lng: Number.isFinite(site.lng) ? site.lng : -73.974,
+      geofenceRadiusMeters: Math.min(5000, Math.max(10, site.geofenceRadiusMeters || 250)),
+      geofenceRadiusFeet: Math.min(16500, Math.max(30, site.geofenceRadiusFeet || 820)),
+      studentCapacity: Math.min(100, Math.max(0, site.studentCapacity || 4)),
+      tags: (site.tags || []).slice(0, 10),
+      visibility: 'program' as const,
+      updatedByUid: safeUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (snap.exists()) {
+      await updateDoc(refDoc, baseData);
+    } else {
+      await setDoc(refDoc, {
+        ...baseData,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function uploadClinicalDocumentToCloud(
+  uid: string,
+  uploadedByName: string,
+  isAdminAccount: boolean,
+  file: File,
+  meta: {
+    title: string;
+    category: string;
+    audience: string;
+    siteId?: string;
+    visibility: 'program' | 'private';
+  }
+): Promise<{ docItem: SharedDocumentItem; storageUploaded: boolean }> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const mimeType = ALLOWED_MIME_TYPES.has(file.type)
+    ? (file.type as UploadedCloudDocument['mimeType'])
+    : 'application/pdf';
+
+  if (file.size > 26214400) {
+    throw new Error('File exceeds the 25 MB maximum upload size.');
+  }
+
+  const docId = sanitizeDocId(`DOC-${Date.now()}`, 64);
+  const safeFileName = clampString(file.name.replace(/[^a-zA-Z0-9._\- ]/g, '_'), 180, 'document.pdf');
+  const storagePath = `clinical-vault/${safeUid}/${docId}_${safeFileName}`;
+
+  let downloadUrl = '';
+  let storageUploaded = false;
+
+  try {
+    const fileRef = ref(storage, storagePath);
+    await uploadBytes(fileRef, file, { contentType: mimeType });
+    downloadUrl = await getDownloadURL(fileRef);
+    storageUploaded = true;
+  } catch (storageErr) {
+    console.warn(
+      'Cloud Storage upload unavailable (ensure Firebase Storage is enabled in Firebase Console); saving document metadata to Firestore.',
+      storageErr
+    );
+  }
+
+  const effectiveVisibility: 'program' | 'private' =
+    isAdminAccount && meta.visibility === 'program' ? 'program' : 'private';
+
+  const path = `clinicalDocuments/${docId}`;
+  try {
+    await setDoc(doc(db, 'clinicalDocuments', docId), {
+      id: docId,
+      ownerUid: safeUid,
+      title: clampString(meta.title || safeFileName, 180),
+      category: clampString(meta.category, 80, 'Protocol'),
+      audience: clampString(meta.audience, 80, 'All Students'),
+      siteId: clampString(meta.siteId, 64, 'ALL'),
+      fileName: safeFileName,
+      mimeType,
+      fileSizeBytes: file.size,
+      storagePath: clampString(storagePath, 360),
+      downloadUrl: clampString(downloadUrl, 1024),
+      visibility: effectiveVisibility,
+      uploadedByName: clampString(uploadedByName, 120, 'Program User'),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const docItem: SharedDocumentItem = {
+    id: docId,
+    name: clampString(meta.title || safeFileName, 180),
+    audience: clampString(meta.audience, 80, 'All Students'),
+    category: clampString(meta.category, 80, 'Protocol'),
+    siteId: meta.siteId || 'ALL',
+    uploadedBy: uploadedByName,
+    uploadedDate: todayIso,
+    fileName: safeFileName,
+    mimeType,
+    fileSizeBytes: file.size,
+    downloadUrl: downloadUrl || undefined,
+    storagePath,
+  };
+
+  return { docItem, storageUploaded };
+}
+
+export async function loadCloudClinicalDocuments(uid: string): Promise<SharedDocumentItem[]> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const results = new Map<string, SharedDocumentItem>();
+
+  try {
+    const [programSnap, ownSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, 'clinicalDocuments'), where('visibility', '==', 'program'), limit(50))
+      ),
+      getDocs(
+        query(collection(db, 'clinicalDocuments'), where('ownerUid', '==', safeUid), limit(50))
+      ),
+    ]);
+
+    const addSnap = (snap: typeof programSnap) => {
+      snap.forEach((d) => {
+        const raw = d.data();
+        results.set(d.id, {
+          id: d.id,
+          name: String(raw.title || raw.fileName || 'Clinical Document'),
+          audience: String(raw.audience || 'All Students'),
+          category: String(raw.category || 'Protocol'),
+          siteId: raw.siteId ? String(raw.siteId) : 'ALL',
+          uploadedBy: String(raw.uploadedByName || 'Program Admin'),
+          uploadedDate: 'Cloud Synced',
+          fileName: raw.fileName ? String(raw.fileName) : undefined,
+          mimeType: raw.mimeType ? String(raw.mimeType) : undefined,
+          fileSizeBytes: typeof raw.fileSizeBytes === 'number' ? raw.fileSizeBytes : undefined,
+          downloadUrl: raw.downloadUrl ? String(raw.downloadUrl) : undefined,
+          storagePath: raw.storagePath ? String(raw.storagePath) : undefined,
+        });
+      });
+    };
+
+    addSnap(programSnap);
+    addSnap(ownSnap);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'clinicalDocuments');
+  }
+
+  return Array.from(results.values());
+}

@@ -1,0 +1,2000 @@
+import React, { useState, useMemo } from 'react';
+import {
+  ShieldCheck,
+  UserCheck,
+  ClipboardList,
+  Activity,
+  Building2,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Download,
+  Lock,
+  LogOut,
+  Plus,
+  Search,
+  BarChart3,
+  History,
+  Award,
+  ChevronRight,
+  ChevronDown,
+  Stethoscope,
+  Sparkles,
+  Bell,
+  HeartPulse,
+  RotateCcw,
+  MapPin,
+  Calendar,
+  FileText,
+  Users,
+  QrCode,
+  Radiation,
+  FileCheck2,
+  Layers,
+  Mail,
+  Sliders,
+  Briefcase,
+  FolderOpen,
+  Star,
+  CheckSquare
+} from 'lucide-react';
+
+// ============================================================================
+// CUSTOM BRANDING SVG (RADMANAGEMENT LLC / RadTeaching)
+// ============================================================================
+const RadTeachingLogo = ({ lightMode = true }) => (
+  <div className="flex items-center gap-2.5 select-none">
+    <svg viewBox="0 0 120 120" className="w-9 h-9 shrink-0" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="120" height="120" rx="26" fill="#0b1e3b" />
+      <circle cx="60" cy="60" r="42" stroke="#0d9488" strokeWidth="3" strokeDasharray="8 6" />
+      <circle cx="60" cy="60" r="30" stroke="#38bdf8" strokeWidth="6" strokeDasharray="28 8" />
+      <path d="M58 42C50 42 46 47 46 53C43 55 42 59 44 63C42 67 44 73 50 75C52 78 55 79 58 78V42Z" stroke="#7dd3fc" strokeWidth="2.2" fill="#0f2952" />
+      <path d="M62 42C70 42 74 47 74 53C77 55 78 59 76 63C78 67 76 73 70 75C68 78 65 79 62 78V42Z" stroke="#7dd3fc" strokeWidth="2.2" fill="#0f2952" />
+      <circle cx="78" cy="78" r="11" fill="#0d9488" stroke="#ffffff" strokeWidth="2" />
+      <path d="M78 73V83M73 78H83" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+    <div>
+      <div className={`text-lg font-extrabold tracking-tight leading-none ${lightMode ? 'text-[#0b1e3b]' : 'text-white'}`}>
+        Rad<span className="text-[#0d9488]">Teaching</span>
+      </div>
+      <div className="text-[9px] font-bold tracking-[0.18em] text-slate-500 uppercase mt-0.5">
+        RADMANAGEMENT LLC
+      </div>
+    </div>
+  </div>
+);
+
+// ============================================================================
+// COLLAPSIBLE ACCORDION SUBSECTION COMPONENT (COLLAPSED BY DEFAULT)
+// ============================================================================
+const CollapsibleSubsection = ({ title, subtitle, badge, badgeColor = 'slate', icon: Icon, defaultOpen = false, children }) => {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+
+  const badgeStyles = {
+    slate: 'bg-slate-100 text-slate-700 border-slate-200',
+    teal: 'bg-teal-50 text-teal-800 border-teal-200',
+    amber: 'bg-amber-50 text-amber-800 border-amber-200',
+    rose: 'bg-rose-50 text-rose-800 border-rose-200',
+    emerald: 'bg-emerald-50 text-emerald-800 border-emerald-200'
+  };
+
+  return (
+    <div className="rounded-xl bg-white border border-slate-200 shadow-sm overflow-hidden transition-all">
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/90 transition-colors cursor-pointer"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          {Icon && (
+            <div className="w-8 h-8 rounded-lg bg-[#0b1e3b]/5 text-[#0b1e3b] flex items-center justify-center shrink-0">
+              <Icon className="w-4 h-4 text-[#0d9488]" />
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-[#0b1e3b] truncate">{title}</div>
+            {subtitle && <div className="text-xs text-slate-500 truncate">{subtitle}</div>}
+          </div>
+        </div>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {badge && (
+            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeStyles[badgeColor] || badgeStyles.slate}`}>
+              {badge}
+            </span>
+          )}
+          {isOpen ? <ChevronDown className="w-4 h-4 text-slate-500" /> : <ChevronRight className="w-4 h-4 text-slate-400" />}
+        </div>
+      </button>
+      {isOpen && (
+        <div className="px-4 pb-4 pt-2 border-t border-slate-100 bg-slate-50/40">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ============================================================================
+// SEED DATA: SITES, ROLES, COHORTS, SCHEDULE, EXAMS, CONTRACTS & TEMPLATES
+// ============================================================================
+const CLINICAL_SITES = [
+  {
+    code: 'NYU',
+    name: 'NYU Langone Clinical Center',
+    requiresSiteProctor: true,
+    studentCapacity: 4,
+    tags: ['Inpatient', 'Trauma / ED', 'Fluoroscopy', 'CT', 'MRI'],
+    competencyStrengths: ['Cervical Spine', 'Upper GI Fluoro', 'Mobile Chest'],
+    distanceMiles: 3.2,
+    contractEnd: '2027-08-31',
+    terminationNoticeDays: 90,
+    terminationRules: '90-day written notice prior to semester start; immediate suspension for patient safety/HIPAA breach.'
+  },
+  {
+    code: 'MSK',
+    name: 'Memorial Sloan Kettering Cancer Center',
+    requiresSiteProctor: true,
+    studentCapacity: 3,
+    tags: ['Inpatient', 'Outpatient', 'Surgical / OR', 'IR', 'CT'],
+    competencyStrengths: ['Surgical C-Arm', 'Chest Routine', 'Thoracic Spine'],
+    distanceMiles: 4.1,
+    contractEnd: '2027-05-15',
+    terminationNoticeDays: 60,
+    terminationRules: '60-day written notice; requires active NYS DOH & annual TB/Flu compliance 14 days pre-rotation.'
+  },
+  {
+    code: 'LHR',
+    name: 'Lenox Hill Radiology Outpatient',
+    requiresSiteProctor: true,
+    studentCapacity: 3,
+    tags: ['Outpatient', 'MRI', 'Mammography'],
+    competencyStrengths: ['Wrist', 'Knee', 'Skull', 'Lumbar Spine'],
+    distanceMiles: 2.4,
+    contractEnd: '2027-11-30',
+    terminationNoticeDays: 60,
+    terminationRules: '60-day written notice; outpatient daytime shifts only (no overnight/weekend coverage).'
+  },
+  {
+    code: 'NWH',
+    name: 'Northern Westchester Hospital',
+    requiresSiteProctor: true,
+    studentCapacity: 2,
+    tags: ['Inpatient', 'Surgical / OR', 'Fluoroscopy'],
+    competencyStrengths: ['Hip', 'Pelvis', 'Contrast Enema'],
+    distanceMiles: 18.5,
+    contractEnd: '2027-06-30',
+    terminationNoticeDays: 90,
+    terminationRules: '90-day written notice; max 2 students per modality suite.'
+  },
+  {
+    code: 'MSR',
+    name: 'Mount Sinai Roosevelt Pavilion',
+    requiresSiteProctor: true,
+    studentCapacity: 4,
+    tags: ['Inpatient', 'Trauma / ED', 'Pediatric'],
+    competencyStrengths: ['Pediatric Chest', 'Trauma Shoulder', 'Femur'],
+    distanceMiles: 3.8,
+    contractEnd: '2027-09-15',
+    terminationNoticeDays: 90,
+    terminationRules: '90-day written notice; requires pediatric radiation shielding attestation.'
+  },
+  {
+    code: 'NY',
+    name: 'NewYork-Presbyterian Diagnostic Hub',
+    requiresSiteProctor: true,
+    studentCapacity: 4,
+    tags: ['Inpatient', 'Outpatient', 'CT', 'MRI', 'IR'],
+    competencyStrengths: ['Abdomen Supine', 'Geriatric Hip', 'Sternum'],
+    distanceMiles: 5.0,
+    contractEnd: '2028-01-31',
+    terminationNoticeDays: 90,
+    terminationRules: '90-day written notice; students currently rotating may complete active block.'
+  },
+  {
+    code: 'NO_ASSIGNMENT',
+    name: 'Didactic Study / Board Prep / Float Reserve',
+    requiresSiteProctor: false,
+    studentCapacity: 25,
+    tags: ['Didactic'],
+    competencyStrengths: ['Registry Review'],
+    distanceMiles: 0,
+    contractEnd: 'N/A',
+    terminationNoticeDays: 0,
+    terminationRules: 'Internal campus didactic or float reserve.'
+  }
+];
+
+const USER_ROSTER = [
+  {
+    id: 'STU-01',
+    fullName: 'Maya Lin',
+    shortName: 'Maya L.',
+    role: 'STUDENT',
+    title: 'Senior Radiography Student',
+    cohort: 'Class of 2027 - Cohort A',
+    email: 'maya.lin@radteaching.edu',
+    phone: '(917) 555-0142',
+    address: '42-15 Crescent St, Long Island City, NY',
+    minRequiredHours: 240,
+    loggedHours: 184
+  },
+  {
+    id: 'STU-02',
+    fullName: 'Marcus Vance',
+    shortName: 'Marcus V.',
+    role: 'STUDENT',
+    title: 'Senior Radiography Student',
+    cohort: 'Class of 2027 - Cohort A',
+    email: 'marcus.v@radteaching.edu',
+    phone: '(646) 555-0198',
+    address: '210 E 86th St, New York, NY',
+    minRequiredHours: 240,
+    loggedHours: 162
+  },
+  {
+    id: 'STU-03',
+    fullName: 'Jordan Rivera',
+    shortName: 'Jordan R.',
+    role: 'STUDENT',
+    title: 'Junior Radiography Student',
+    cohort: 'Class of 2027 - Cohort B',
+    email: 'jordan.r@radteaching.edu',
+    phone: '(718) 555-0119',
+    address: '88-10 34th Ave, Jackson Heights, NY',
+    minRequiredHours: 200,
+    loggedHours: 118
+  },
+  {
+    id: 'PRC-01',
+    fullName: 'Sarah Chen',
+    shortName: 'Sarah C.',
+    role: 'STAFF_PROCTOR',
+    title: 'Traveling Multi-Site Clinical Instructor, R.T.(R)(CT)',
+    homeSite: 'MULTI-SITE',
+    email: 's.chen@radmanagement.com',
+    nysDohLicense: 'NYS-RT-089412 (Exp 2028-04-30)',
+    arrtId: 'ARRT-441902 (Active)',
+    blsExp: '2027-09-15'
+  },
+  {
+    id: 'PRC-02',
+    fullName: 'David Park',
+    shortName: 'David P.',
+    role: 'SITE_PROCTOR',
+    title: 'Lead Site Preceptor & Staff Supervisor, BSRS, R.T.(R)',
+    homeSite: 'NYU',
+    email: 'd.park@nyu-rad.org',
+    nysDohLicense: 'NYS-RT-074118 (Exp 2027-11-30)',
+    arrtId: 'ARRT-389210 (Active)',
+    blsExp: '2027-06-01'
+  },
+  {
+    id: 'STF-01',
+    fullName: 'Elena Morales',
+    shortName: 'Elena M.',
+    role: 'STAFF_PRECEPTOR',
+    title: 'Clinical Instructor & Staff Tech, R.T.(R)(M)',
+    homeSite: 'LHR',
+    email: 'e.morales@lhr.com',
+    nysDohLicense: 'NYS-RT-091204 (Exp 2028-02-28)',
+    arrtId: 'ARRT-512098 (Active)',
+    blsExp: '2027-12-01'
+  },
+  {
+    id: 'ADM-01',
+    fullName: 'Dr. Elena Rostova',
+    shortName: 'Dr. Rostova',
+    role: 'ADMIN',
+    title: 'Program Director & Clinical Coordinator, M.Ed., R.T.(R)',
+    email: 'director@radmanagement.com'
+  }
+];
+
+const INITIAL_SCHEDULE_EVENTS = [
+  {
+    id: 'SCH-101',
+    date: '2026-12-07',
+    dayLabel: 'Mon, Dec 7',
+    siteCode: 'NYU',
+    shiftTime: '07:30 – 16:00',
+    students: ['Maya L.', 'Marcus V.'],
+    proctorName: 'David P.',
+    proctorRole: 'SITE_PROCTOR',
+    status: 'Covered',
+    isAdHoc: false
+  },
+  {
+    id: 'SCH-102',
+    date: '2026-12-08',
+    dayLabel: 'Tue, Dec 8',
+    siteCode: 'MSK',
+    shiftTime: '08:00 – 16:30',
+    students: ['Maya L.'],
+    proctorName: '',
+    proctorRole: '',
+    status: 'Shortfall',
+    isAdHoc: false
+  },
+  {
+    id: 'SCH-103',
+    date: '2026-12-09',
+    dayLabel: 'Wed, Dec 9',
+    siteCode: 'LHR',
+    shiftTime: '08:00 – 16:00',
+    students: ['Jordan R.'],
+    proctorName: 'Sarah C.',
+    proctorRole: 'STAFF_PROCTOR',
+    status: 'Covered',
+    isAdHoc: false
+  },
+  {
+    id: 'SCH-104',
+    date: '2026-12-10',
+    dayLabel: 'Thu, Dec 10',
+    siteCode: 'NO_ASSIGNMENT',
+    shiftTime: '09:00 – 14:00',
+    students: ['Maya L.', 'Marcus V.', 'Jordan R.'],
+    proctorName: 'Sarah C.',
+    proctorRole: 'STAFF_PROCTOR',
+    status: 'Didactic',
+    isAdHoc: true,
+    exceptionNote: 'ARRT Mock Registry & Positioning Lab'
+  },
+  {
+    id: 'SCH-105',
+    date: '2026-12-11',
+    dayLabel: 'Fri, Dec 11',
+    siteCode: 'NYU',
+    shiftTime: '07:30 – 16:00',
+    students: ['Maya L.'],
+    proctorName: 'David P.',
+    proctorRole: 'SITE_PROCTOR',
+    status: 'Covered',
+    isAdHoc: false
+  }
+];
+
+const RADIOLOGY_EXAMS = [
+  { id: 'IMG-01', name: 'Chest Routine (PA & Lateral)', region: 'Chest & Thorax', reqType: 'Mandatory' },
+  { id: 'IMG-02', name: 'Wrist (PA, Oblique, Lateral)', region: 'Upper Extremity', reqType: 'Mandatory' },
+  { id: 'IMG-03', name: 'Cervical Spine (AP, Odontoid, Lateral, Obliques)', region: 'Spine & Pelvis', reqType: 'Mandatory' },
+  { id: 'IMG-04', name: 'Surgical C-Arm Procedure (Sterile Field)', region: 'Mobile & Surgical', reqType: 'Mandatory' },
+  { id: 'IMG-05', name: 'Skull (Caldwell, Towne, Lateral)', region: 'Head', reqType: 'Elective' },
+  { id: 'IMG-06', name: 'Upper GI Series (Fluoroscopy)', region: 'Fluoroscopy', reqType: 'Elective' },
+  { id: 'IMG-07', name: 'Knee (AP, Lateral, Sunrise)', region: 'Lower Extremity', reqType: 'Mandatory' },
+  { id: 'IMG-08', name: 'Abdomen Supine (KUB)', region: 'Abdomen', reqType: 'Mandatory' }
+];
+
+const INITIAL_COMPETENCIES = [
+  {
+    id: 'CMP-201',
+    studentShort: 'Maya L.',
+    studentFull: 'Maya Lin',
+    exam: 'Chest Routine (PA & Lateral)',
+    region: 'Chest & Thorax',
+    reqType: 'Mandatory',
+    siteCode: 'NYU',
+    date: '2026-12-04',
+    views: 'PA Upright, Left Lateral Upright',
+    technique: '115 kVp • 4.2 mAs • 72" SID',
+    status: 'Verified',
+    proctorShort: 'David P.',
+    rating: '4 - Independent'
+  },
+  {
+    id: 'CMP-202',
+    studentShort: 'Maya L.',
+    studentFull: 'Maya Lin',
+    exam: 'Surgical C-Arm Procedure (Sterile Field)',
+    region: 'Mobile & Surgical',
+    reqType: 'Mandatory',
+    siteCode: 'MSK',
+    date: '2026-12-06',
+    views: 'AP Hip, Frog-Leg Lateral ORIF',
+    technique: '82 kVp • 3.1 mAs • 39" SID',
+    status: 'Pending Proctor',
+    proctorShort: '',
+    rating: ''
+  },
+  {
+    id: 'CMP-203',
+    studentShort: 'Marcus V.',
+    studentFull: 'Marcus Vance',
+    exam: 'Cervical Spine (AP, Odontoid, Lateral, Obliques)',
+    region: 'Spine & Pelvis',
+    reqType: 'Mandatory',
+    siteCode: 'NYU',
+    date: '2026-12-07',
+    views: 'AP Axial, Open-Mouth, Upright Lateral',
+    technique: '75 kVp • 12 mAs • 72" SID',
+    status: 'Pending Proctor',
+    proctorShort: '',
+    rating: ''
+  }
+];
+
+const INITIAL_EMAIL_TEMPLATES = [
+  {
+    id: 'TPL-01',
+    code: 'DAILY_ROTATION_DISPATCH',
+    trigger: 'On Student Site Assignment',
+    subject: 'Clinical Rotation Confirmed: {Site} on {Date}',
+    body: 'Hello {StudentName}, you are assigned to {Site} ({Hours}) under supervision of {ProctorName} ({ProctorType}). Please check in via geofence upon arrival.'
+  },
+  {
+    id: 'TPL-02',
+    code: 'PROCTOR_SUPERVISION_ASSIGNED',
+    trigger: 'On Proctor Pairing',
+    subject: 'Supervision Duty Assigned: {Site} • {Date}',
+    body: 'Hello {ProctorName}, you have been assigned as {ProctorType} at {Site} on {Date} supervising {StudentName}.'
+  },
+  {
+    id: 'TPL-03',
+    code: 'SUPERVISION_SHORTFALL_ALERT',
+    trigger: 'Missing Proctor Coverage (>4:1 or 0 Proctors)',
+    subject: 'URGENT: Supervision Shortfall at {Site} on {Date}',
+    body: 'Coordinator Alert: {StudentName} is scheduled at {Site} on {Date} ({Hours}) without an assigned Site or Staff Proctor.'
+  }
+];
+
+// ============================================================================
+// MAIN APPLICATION COMPONENT
+// ============================================================================
+export default function App() {
+  // Active Persona Switcher ('STUDENT' | 'PROCTOR' | 'ADMIN')
+  const [activeRole, setActiveRole] = useState('STUDENT');
+
+  // Simplified Single-Word Tabs Across Roles
+  const [studentView, setStudentView] = useState('schedule'); // 'schedule' | 'cases' | 'progress'
+  const [proctorView, setProctorView] = useState('shifts'); // 'shifts' | 'comps' | 'schedule'
+  const [adminView, setAdminView] = useState('schedule'); // 'schedule' | 'sites' | 'comms'
+
+  // Core Shared State
+  const [scheduleEvents, setScheduleEvents] = useState(INITIAL_SCHEDULE_EVENTS);
+  const [siteFilter, setSiteFilter] = useState('ALL');
+  const [competencies, setCompetencies] = useState(INITIAL_COMPETENCIES);
+  const [quickCases, setQuickCases] = useState([
+    { id: 'QC-01', date: '2026-12-06', exam: 'Lumbar Spine (AP/Lat)', siteCode: 'NYU', role: 'Performed w/ Supervision' },
+    { id: 'QC-02', date: '2026-12-05', exam: 'Ankle Mortise Series', siteCode: 'LHR', role: 'Assisted Positioning' }
+  ]);
+  const [checkedInShift, setCheckedInShift] = useState(null);
+  const [toast, setToast] = useState(null);
+
+  // Proctor In-App Notifications (Triggered when student reports Unable to Attend or logs exam)
+  const [proctorNotifications, setProctorNotifications] = useState([
+    {
+      id: 'NTF-01',
+      title: 'New Competency Pending Sign-Off',
+      detail: 'Marcus V. submitted Cervical Spine at NYU.',
+      time: '12m ago',
+      unread: true
+    }
+  ]);
+
+  // Student Unable-to-Attend Modal State
+  const [absenceEventId, setAbsenceEventId] = useState(null);
+  const [absenceReason, setAbsenceReason] = useState('Illness / Medical Absence');
+
+  // Admin-Assigned End-of-Site Survey State (Hidden for student unless assigned by Admin)
+  const [assignedSurveys, setAssignedSurveys] = useState([
+    { id: 'SRV-01', studentShort: 'Maya L.', siteCode: 'NYU', assigned: false, completed: false }
+  ]);
+
+  // Student Quick Exam Logging Form State (With Separate View Names + Techniques)
+  const [logMode, setLogMode] = useState('competency'); // 'competency' | 'quick_case'
+  const [examSearch, setExamSearch] = useState('');
+  const [selectedExamId, setSelectedExamId] = useState('IMG-02');
+  const [viewEntries, setViewEntries] = useState([
+    { id: 'VW-1', viewName: 'PA Projection', kvp: '60', mas: '3.2', sid: '40"' },
+    { id: 'VW-2', viewName: 'PA Oblique', kvp: '62', mas: '3.6', sid: '40"' },
+    { id: 'VW-3', viewName: 'Lateral', kvp: '64', mas: '4.0', sid: '40"' }
+  ]);
+  const [studentAttested, setStudentAttested] = useState(false);
+
+  // Student Survey Form State
+  const [surveyScore, setSurveyScore] = useState('5 - Exceptional Preceptor & Equipment');
+  const [surveyComment, setSurveyComment] = useState('');
+
+  // Proctor Assign Modal & Competency Verification State
+  const [assigningEventId, setAssigningEventId] = useState(null);
+  const [selectedProctorShort, setSelectedProctorShort] = useState('Sarah C.');
+  const [verifiedShifts, setVerifiedShifts] = useState(['SCH-101']);
+
+  // Admin Cohort Auto-Scheduler & Ad-Hoc Assignment State
+  const [cohortName, setCohortName] = useState('Class of 2027 - Cohort A');
+  const [minHoursTarget, setMinHoursTarget] = useState(240);
+  const [noRepeatSiteRule, setNoRepeatSiteRule] = useState(true);
+  const [balanceDistanceRule, setBalanceDistanceRule] = useState(true);
+  const [adHocTitle, setAdHocTitle] = useState('Trauma Bay Shadowing Exception');
+  const [adHocSite, setAdHocSite] = useState('NYU');
+  const [adHocTime, setAdHocTime] = useState('06:30 – 14:30');
+  const [adHocTarget, setAdHocTarget] = useState('Maya L.');
+
+  // Admin Email Dispatch & Template State
+  const [emailTemplates] = useState([
+    ...INITIAL_EMAIL_TEMPLATES,
+    {
+      id: 'TPL-04',
+      code: 'STUDENT_ABSENCE_ALERT',
+      trigger: 'On Student Unable to Attend',
+      subject: 'Absence Notice: {StudentName} unable to attend {Site} on {Date}',
+      body: 'Alert: {StudentName} reported unable to attend {Site} on {Date} ({Hours}). Reason: {Details}.'
+    }
+  ]);
+  const [emailRecipientGroup, setEmailRecipientGroup] = useState('Site: NYU');
+  const [selectedTemplateId, setSelectedTemplateId] = useState('TPL-01');
+  const [sharedDocs, setSharedDocs] = useState([
+    { id: 'DOC-01', name: '2027 Clinical Competency Handbook.pdf', audience: 'All Cohorts' },
+    { id: 'DOC-02', name: 'MSK OR & Sterile C-Arm Protocol.pdf', audience: 'Site: MSK' }
+  ]);
+
+  const notify = (msg, type = 'success') => {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  // Active Site for Student Exam Logging (Defaults to Checked-In Site, or current scheduled site)
+  const activeStudentSite = useMemo(() => {
+    if (checkedInShift?.site) return checkedInShift.site;
+    const nextShift = scheduleEvents.find((ev) => ev.students.includes('Maya L.') && ev.siteCode !== 'NO_ASSIGNMENT' && !ev.absentStudents?.includes('Maya L.'));
+    return nextShift?.siteCode || 'NYU';
+  }, [checkedInShift, scheduleEvents]);
+
+  // Filtered Schedule Events by Cushioned Site Code Pills
+  const filteredSchedule = useMemo(() => {
+    if (siteFilter === 'ALL') return scheduleEvents;
+    return scheduleEvents.filter((ev) => ev.siteCode === siteFilter);
+  }, [scheduleEvents, siteFilter]);
+
+  // Shortfall Count (Sites requiring proctor where students >= 1 and proctorName is empty)
+  const shortfallEvents = useMemo(() => {
+    return scheduleEvents.filter((ev) => {
+      const site = CLINICAL_SITES.find((s) => s.code === ev.siteCode);
+      return site?.requiresSiteProctor && ev.students.length > 0 && !ev.proctorName;
+    });
+  }, [scheduleEvents]);
+
+  // Student Exam Search Filter
+  const filteredExams = useMemo(() => {
+    return RADIOLOGY_EXAMS.filter(
+      (ex) =>
+        ex.name.toLowerCase().includes(examSearch.toLowerCase()) ||
+        ex.region.toLowerCase().includes(examSearch.toLowerCase())
+    );
+  }, [examSearch]);
+
+  // View & Technique Row Helpers
+  const handleAddViewRow = () => {
+    setViewEntries([...viewEntries, { id: `VW-${Date.now()}`, viewName: '', kvp: '70', mas: '5.0', sid: '40"' }]);
+  };
+
+  const handleUpdateViewRow = (id, field, value) => {
+    setViewEntries((prev) => prev.map((v) => (v.id === id ? { ...v, [field]: value } : v)));
+  };
+
+  const handleRemoveViewRow = (id) => {
+    if (viewEntries.length <= 1) return;
+    setViewEntries((prev) => prev.filter((v) => v.id !== id));
+  };
+
+  // Handlers
+  const handleGeofenceToggle = () => {
+    if (!checkedInShift) {
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const targetSite = activeStudentSite;
+      setCheckedInShift({ site: targetSite, time: now, distance: '36m Onsite' });
+      notify(`Checked in at ${targetSite} (${now} • 36m Onsite). Exam logging locked to ${targetSite}.`);
+    } else {
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setCheckedInShift(null);
+      notify(`Checked out at ${now}. Shift queued for Proctor verification.`);
+    }
+  };
+
+  const handleReportUnableToAttend = (e) => {
+    e.preventDefault();
+    if (!absenceEventId) return;
+    const targetEv = scheduleEvents.find((ev) => ev.id === absenceEventId);
+    if (!targetEv) return;
+
+    setScheduleEvents((prev) =>
+      prev.map((ev) =>
+        ev.id === absenceEventId
+          ? {
+              ...ev,
+              absentStudents: [...(ev.absentStudents || []), 'Maya L.'],
+              absenceReason
+            }
+          : ev
+      )
+    );
+
+    const assignedProc = targetEv.proctorName || 'Site Coordinator';
+    setProctorNotifications((prev) => [
+      {
+        id: `NTF-${Date.now()}`,
+        title: `Student Absence Alert • ${targetEv.siteCode}`,
+        detail: `Maya L. unable to attend ${targetEv.dayLabel} (${absenceReason}). Email dispatched via STUDENT_ABSENCE_ALERT rule.`,
+        time: 'Just now',
+        unread: true
+      },
+      ...prev
+    ]);
+
+    setAbsenceEventId(null);
+    notify(`Absence recorded for ${targetEv.dayLabel}. In-app alert & email sent to ${assignedProc} & coordinator rules.`);
+  };
+
+  const handleQuickExamSubmit = (e) => {
+    e.preventDefault();
+    const examObj = RADIOLOGY_EXAMS.find((x) => x.id === selectedExamId) || RADIOLOGY_EXAMS[0];
+    const logSite = activeStudentSite;
+
+    if (logMode === 'quick_case') {
+      setQuickCases([
+        {
+          id: `QC-0${quickCases.length + 1}`,
+          date: '2026-12-07',
+          exam: examObj.name,
+          siteCode: logSite,
+          role: 'Performed w/ Supervision'
+        },
+        ...quickCases
+      ]);
+      notify(`Added "${examObj.name}" at ${logSite} to Cases.`);
+      setStudentView('schedule');
+      return;
+    }
+
+    if (!studentAttested) {
+      notify('Please check the Student Truthfulness Attestation box.', 'error');
+      return;
+    }
+
+    const formattedViews = viewEntries
+      .filter((v) => v.viewName.trim())
+      .map((v) => `${v.viewName} (${v.kvp} kVp, ${v.mas} mAs, ${v.sid})`)
+      .join(' | ');
+
+    const newComp = {
+      id: `CMP-${200 + competencies.length + 1}`,
+      studentShort: 'Maya L.',
+      studentFull: 'Maya Lin',
+      exam: examObj.name,
+      region: examObj.region,
+      reqType: examObj.reqType,
+      siteCode: logSite,
+      date: '2026-12-07',
+      views: viewEntries.map((v) => v.viewName).filter(Boolean).join(', '),
+      technique: formattedViews || 'Standard Protocol',
+      viewBreakdown: viewEntries,
+      status: 'Pending Proctor',
+      proctorShort: '',
+      rating: ''
+    };
+    setCompetencies([newComp, ...competencies]);
+    setProctorNotifications((prev) => [
+      {
+        id: `NTF-${Date.now()}`,
+        title: `New Competency Ready • ${logSite}`,
+        detail: `Maya L. submitted ${examObj.name} (${viewEntries.length} views).`,
+        time: 'Just now',
+        unread: true
+      },
+      ...prev
+    ]);
+    setStudentAttested(false);
+    setStudentView('schedule');
+    notify(`Competency "${examObj.name}" at ${logSite} submitted & Proctor notified!`);
+  };
+
+  const handleProctorVerifyComp = (compId) => {
+    setCompetencies((prev) =>
+      prev.map((c) =>
+        c.id === compId ? { ...c, status: 'Verified', proctorShort: 'David P.', rating: '4 - Independent' } : c
+      )
+    );
+    notify(`Competency ${compId} verified & locked with Proctor attestation.`);
+  };
+
+  const handleAssignProctorToEvent = (e) => {
+    e.preventDefault();
+    if (!assigningEventId) return;
+    const pObj = USER_ROSTER.find((u) => u.shortName === selectedProctorShort);
+    setScheduleEvents((prev) =>
+      prev.map((ev) =>
+        ev.id === assigningEventId
+          ? { ...ev, proctorName: selectedProctorShort, proctorRole: pObj?.role || 'STAFF_PROCTOR', status: 'Covered' }
+          : ev
+      )
+    );
+    notify(`Assigned ${selectedProctorShort} (${pObj?.role === 'SITE_PROCTOR' ? 'Site Proctor' : 'Staff Proctor'}) & dispatched email notice.`);
+    setAssigningEventId(null);
+  };
+
+  const handleRunFairCohortRotation = () => {
+    const newEvent = {
+      id: `SCH-${100 + scheduleEvents.length + 1}`,
+      date: '2026-12-12',
+      dayLabel: 'Sat, Dec 12 (Auto-Balanced)',
+      siteCode: 'LHR',
+      shiftTime: '08:00 – 16:00',
+      students: ['Maya L.'],
+      proctorName: 'Elena M.',
+      proctorRole: 'SITE_PROCTOR',
+      status: 'Covered',
+      isAdHoc: false
+    };
+    setScheduleEvents([...scheduleEvents, newEvent]);
+    notify(`Fair & Balanced Scheduler assigned Maya L. to LHR (No-Repeat Site + Outpatient Balance + 2.4mi commute).`);
+  };
+
+  const handleCreateAdHoc = (e) => {
+    e.preventDefault();
+    const ev = {
+      id: `SCH-${100 + scheduleEvents.length + 1}`,
+      date: '2026-12-13',
+      dayLabel: 'Sun, Dec 13 (Ad-Hoc)',
+      siteCode: adHocSite,
+      shiftTime: adHocTime,
+      students: [adHocTarget],
+      proctorName: 'Sarah C.',
+      proctorRole: 'STAFF_PROCTOR',
+      status: 'Covered',
+      isAdHoc: true,
+      exceptionNote: adHocTitle
+    };
+    setScheduleEvents([ev, ...scheduleEvents]);
+    notify(`Ad-hoc schedule exception created for ${adHocTarget} at ${adHocSite}.`);
+  };
+
+  // Active Admin-Assigned Survey for Maya L.
+  const mayaAssignedSurvey = assignedSurveys.find((s) => s.studentShort === 'Maya L.' && s.assigned);
+
+  // ==========================================================================
+  // RENDER
+  // ==========================================================================
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans">
+      {/* Toast Feedback Banner */}
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-xs font-bold flex items-center gap-2.5 max-w-md ${
+            toast.type === 'error'
+              ? 'bg-rose-50 border-rose-300 text-rose-800'
+              : 'bg-[#0b1e3b] border-[#0d9488] text-white'
+          }`}
+        >
+          {toast.type === 'error' ? <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" /> : <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />}
+          <span>{toast.msg}</span>
+        </div>
+      )}
+
+      {/* Student Unable-to-Attend Modal */}
+      {absenceEventId && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleReportUnableToAttend} className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-extrabold text-[#0b1e3b]">Report Unable to Attend</h3>
+              <button type="button" onClick={() => setAbsenceEventId(null)} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer">
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Submitting this notice will immediately trigger an <strong>in-app notification</strong> to your assigned Proctor and send an automated <strong>email alert</strong> via program template rules.
+            </p>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Reason</label>
+              <select
+                value={absenceReason}
+                onChange={(e) => setAbsenceReason(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-[#0b1e3b]"
+              >
+                <option>Illness / Medical Absence</option>
+                <option>Family / Personal Emergency</option>
+                <option>Transportation / Weather Disruption</option>
+                <option>Approved Program Excused Leave</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setAbsenceEventId(null)} className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-700 cursor-pointer">
+                Send Absence Alert
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Proctor Quick-Assign Modal (Triggered by Rose Red : Assign Proctor Badge) */}
+      {assigningEventId && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={handleAssignProctorToEvent} className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-extrabold text-[#0b1e3b]">Assign Proctor Coverage</h3>
+              <button type="button" onClick={() => setAssigningEventId(null)} className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer">
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Select an eligible <strong>Site Proctor</strong> or traveling <strong>Staff Proctor</strong> to resolve supervision shortfall:
+            </p>
+            <select
+              value={selectedProctorShort}
+              onChange={(e) => setSelectedProctorShort(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-[#0b1e3b]"
+            >
+              <option value="Sarah C.">Sarah C. [Staff Proctor • Traveling Multi-Site]</option>
+              <option value="David P.">David P. [Site Proctor • Home: NYU]</option>
+              <option value="Elena M.">Elena M. [Staff Preceptor • Home: LHR]</option>
+            </select>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setAssigningEventId(null)} className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#0d9488] hover:bg-teal-700 cursor-pointer">
+                Confirm & Notify Proctor
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Top Clinical Navigation Bar */}
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 shadow-2xs">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <RadTeachingLogo lightMode={true} />
+
+          {/* Simplified Role Switcher */}
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+            {[
+              { id: 'STUDENT', label: 'Student', icon: Stethoscope },
+              { id: 'PROCTOR', label: 'Proctor', icon: UserCheck },
+              { id: 'ADMIN', label: 'Admin', icon: ShieldCheck }
+            ].map((r) => {
+              const Icon = r.icon;
+              const active = activeRole === r.id;
+              const unreadProctorCount = proctorNotifications.filter((n) => n.unread).length;
+              return (
+                <button
+                  key={r.id}
+                  onClick={() => setActiveRole(r.id)}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    active ? 'bg-[#0b1e3b] text-white shadow-xs' : 'text-slate-600 hover:text-[#0b1e3b]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 text-[#0d9488]" />
+                  <span>{r.label}</span>
+                  {r.id === 'PROCTOR' && unreadProctorCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px]">
+                      {unreadProctorCount}
+                    </span>
+                  )}
+                  {r.id === 'ADMIN' && shortfallEvents.length > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px]">
+                      {shortfallEvents.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Workspace */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+        {/* ================================================================== */}
+        {/* 1. SIMPLIFIED STUDENT VIEW                                         */}
+        {/* ================================================================== */}
+        {activeRole === 'STUDENT' && (
+          <div className="space-y-5">
+            {/* Compact Student Header & Geofence Check-In */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-lg font-extrabold text-[#0b1e3b]">Maya L.</h1>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-[#0d9488] border border-teal-200">
+                    Student • Cohort A
+                  </span>
+                  {checkedInShift && (
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                      Onsite: {checkedInShift.site}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Active Site: <strong>{activeStudentSite}</strong> • Proctor: <span className="text-emerald-700 font-semibold">David P.</span>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleGeofenceToggle}
+                  className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shadow-xs cursor-pointer transition-all ${
+                    checkedInShift
+                      ? 'bg-amber-500 text-white hover:bg-amber-600'
+                      : 'bg-[#0d9488] text-white hover:bg-teal-700'
+                  }`}
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  <span>{checkedInShift ? `Check Out (${checkedInShift.site} • ${checkedInShift.time})` : `Check In (${activeStudentSite})`}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 3 Simplified Primary Tabs: Schedule, Cases, Progress */}
+            <div className="grid grid-cols-3 gap-2.5">
+              {[
+                { id: 'schedule', label: 'Schedule', icon: Calendar },
+                { id: 'cases', label: 'Cases', icon: Plus },
+                { id: 'progress', label: 'Progress', icon: BarChart3 }
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = studentView === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setStudentView(tab.id)}
+                    className={`p-3 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#0b1e3b] text-white border-[#0b1e3b] shadow-sm'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${active ? 'text-teal-400' : 'text-[#0d9488]'}`} />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* TAB 1: SCHEDULE */}
+            {studentView === 'schedule' && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-extrabold text-[#0b1e3b]">Rotation Calendar</h2>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['ALL', 'NYU', 'MSK', 'LHR', 'NO_ASSIGNMENT'].map((code) => (
+                      <button
+                        key={code}
+                        onClick={() => setSiteFilter(code)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${
+                          siteFilter === code ? 'bg-[#0d9488] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {code === 'NO_ASSIGNMENT' ? 'Didactic' : code}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {filteredSchedule
+                    .filter((ev) => ev.students.includes('Maya L.'))
+                    .map((ev) => {
+                      const isAbsent = ev.absentStudents?.includes('Maya L.');
+                      return (
+                        <div key={ev.id} className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2 ${isAbsent ? 'bg-rose-50/50 border-rose-200' : 'bg-slate-50/60 border-slate-200'}`}>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-extrabold text-[#0b1e3b]">{ev.dayLabel}</span>
+                            <span className="px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-[#0b1e3b] text-white">
+                              {ev.siteCode === 'NO_ASSIGNMENT' ? 'Didactic' : ev.siteCode}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-600 flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            <span>{ev.shiftTime}</span>
+                            {ev.exceptionNote && <span className="text-teal-700 font-semibold">• {ev.exceptionNote}</span>}
+                          </div>
+                          <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between gap-2">
+                            {isAbsent ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
+                                <AlertTriangle className="w-3 h-3" /> Unable to Attend ({ev.absenceReason})
+                              </span>
+                            ) : (
+                              <>
+                                {ev.proctorName ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                                    <UserCheck className="w-3 h-3" /> {ev.siteCode}: {ev.proctorName}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">
+                                    <AlertTriangle className="w-3 h-3" /> Proctor Pending
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setAbsenceEventId(ev.id)}
+                                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 cursor-pointer"
+                                >
+                                  Unable to Attend
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: CASES (LOCKED TO CHECKED-IN SITE + SEPARATE VIEW NAMES WITH TECHNIQUE) */}
+            {studentView === 'cases' && (
+              <form onSubmit={handleQuickExamSubmit} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#0b1e3b]">Log Exam or Case</h2>
+                    <p className="text-xs text-slate-500">
+                      Site automatically set to your active check-in site: <strong className="text-[#0d9488]">{activeStudentSite}</strong>
+                    </p>
+                  </div>
+                  <div className="flex bg-slate-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setLogMode('competency')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                        logMode === 'competency' ? 'bg-[#0b1e3b] text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Competency
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLogMode('quick_case')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                        logMode === 'quick_case' ? 'bg-[#0d9488] text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Case List
+                    </button>
+                  </div>
+                </div>
+
+                {/* Site Locked Pill + Exam Search */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Checked-In Site</label>
+                    <div className="px-3 py-2 rounded-xl border border-teal-300 bg-teal-50/70 text-xs font-extrabold text-[#0b1e3b] flex items-center justify-between">
+                      <span>{activeStudentSite}</span>
+                      <span className="text-[10px] text-teal-800 flex items-center gap-1">
+                        <Lock className="w-3 h-3" /> {checkedInShift ? 'Geofence Locked' : 'Scheduled Site'}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Search Exam</label>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        placeholder="Type exam name..."
+                        value={examSearch}
+                        onChange={(e) => setExamSearch(e.target.value)}
+                        className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Select Procedure</label>
+                    <select
+                      value={selectedExamId}
+                      onChange={(e) => setSelectedExamId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-[#0b1e3b]"
+                    >
+                      {filteredExams.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          [{ex.reqType}] {ex.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Separate Views Taken + Individual Technique Used per View */}
+                {logMode === 'competency' && (
+                  <div className="space-y-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-extrabold text-[#0b1e3b]">
+                        Views Taken & Technique per Projection
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleAddViewRow}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-[#0d9488] hover:bg-teal-50 cursor-pointer flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" /> Add View
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {viewEntries.map((v, idx) => (
+                        <div key={v.id} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border border-slate-200">
+                          <div className="col-span-5 sm:col-span-5">
+                            <input
+                              type="text"
+                              placeholder={`View ${idx + 1} (e.g. PA Upright)`}
+                              value={v.viewName}
+                              onChange={(e) => handleUpdateViewRow(v.id, 'viewName', e.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-[#0b1e3b]"
+                            />
+                          </div>
+                          <div className="col-span-2">
+                            <input
+                              type="text"
+                              placeholder="kVp"
+                              value={v.kvp}
+                              onChange={(e) => handleUpdateViewRow(v.id, 'kvp', e.target.value)}
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-mono text-center"
+                              title="kVp"
+                            />
+                          </div>
+                          <div className="col-span-2">
+                            <input
+                              type="text"
+                              placeholder="mAs"
+                              value={v.mas}
+                              onChange={(e) => handleUpdateViewRow(v.id, 'mas', e.target.value)}
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-mono text-center"
+                              title="mAs"
+                            />
+                          </div>
+                          <div className="col-span-2">
+                            <input
+                              type="text"
+                              placeholder="SID"
+                              value={v.sid}
+                              onChange={(e) => handleUpdateViewRow(v.id, 'sid', e.target.value)}
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-mono text-center"
+                              title="SID"
+                            />
+                          </div>
+                          <div className="col-span-1 text-right">
+                            {viewEntries.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveViewRow(v.id)}
+                                className="text-[11px] font-bold text-slate-400 hover:text-rose-600 px-1 cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      Columns: View / Projection Name • kVp • mAs • SID
+                    </div>
+                  </div>
+                )}
+
+                {logMode === 'competency' && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={studentAttested}
+                      onChange={(e) => setStudentAttested(e.target.checked)}
+                      className="mt-0.5 accent-[#0d9488]"
+                    />
+                    <span className="text-xs text-slate-700">
+                      <strong>Attestation:</strong> I confirm I physically performed this exam at <strong>{activeStudentSite}</strong> and all views and techniques entered are truthful.
+                    </span>
+                  </label>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-[#0d9488] hover:bg-teal-700 text-white font-extrabold text-xs cursor-pointer shadow-xs"
+                  >
+                    {logMode === 'competency' ? 'Submit Competency' : 'Save to Case List'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* TAB 3: PROGRESS */}
+            {studentView === 'progress' && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#0b1e3b]">Clinical Progress & Report</h2>
+                    <p className="text-xs text-slate-500">Minimum Program Hours: 240h • Cohort A</p>
+                  </div>
+                  <button
+                    onClick={() => window.print()}
+                    className="px-3.5 py-2 rounded-xl bg-[#0b1e3b] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-teal-400" />
+                    <span>Export Report</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">Mandatory</div>
+                    <div className="text-xl font-extrabold text-[#0b1e3b] mt-1">19 / 35</div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">Electives</div>
+                    <div className="text-xl font-extrabold text-[#0b1e3b] mt-1">9 / 17</div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200">
+                    <div className="text-[11px] font-bold text-teal-800 uppercase">Hours</div>
+                    <div className="text-xl font-extrabold text-[#0d9488] mt-1">184 / 240h</div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                    <div className="text-[11px] font-bold text-emerald-800 uppercase">Punctuality</div>
+                    <div className="text-xl font-extrabold text-emerald-700 mt-1">96% On-Time</div>
+                    <div className="text-[10px] text-slate-500">1 Late • 0 Unexcused</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* COLLAPSED BY DEFAULT SUBSECTIONS (STUDENT)                     */}
+            {/* ============================================================== */}
+            <div className="space-y-2.5 pt-2">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 px-1">
+                More Details (Click to Expand)
+              </div>
+
+              <CollapsibleSubsection
+                title="Logged Competencies & Case List"
+                subtitle="View submitted exams, view-by-view techniques & practice cases"
+                badge={`${competencies.filter((c) => c.studentShort === 'Maya L.').length} Comps • ${quickCases.length} Cases`}
+                badgeColor="teal"
+                icon={ClipboardList}
+              >
+                <div className="space-y-2 pt-1">
+                  {competencies
+                    .filter((c) => c.studentShort === 'Maya L.')
+                    .map((c) => (
+                      <div key={c.id} className="p-3 rounded-xl bg-white border border-slate-200 space-y-1 text-xs">
+                        <div className="flex flex-wrap justify-between items-center gap-2">
+                          <strong className="text-[#0b1e3b]">{c.exam} ({c.siteCode})</strong>
+                          <span className={`px-2.5 py-0.5 rounded-full font-bold ${c.status === 'Verified' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                            {c.status}
+                          </span>
+                        </div>
+                        <div className="text-slate-600">{c.technique}</div>
+                      </div>
+                    ))}
+                  <div className="text-xs font-bold text-slate-600 pt-2">Case List:</div>
+                  {quickCases.map((qc) => (
+                    <div key={qc.id} className="p-2.5 rounded-lg bg-white border border-slate-200 text-xs flex justify-between">
+                      <span>{qc.exam} ({qc.siteCode})</span>
+                      <span className="text-slate-500">{qc.date}</span>
+                    </div>
+                  ))}
+                </div>
+              </CollapsibleSubsection>
+
+              {/* ONLY VISIBLE WHEN ASSIGNED BY ADMIN */}
+              {mayaAssignedSurvey && (
+                <CollapsibleSubsection
+                  title={`End-of-Site Survey (${mayaAssignedSurvey.siteCode})`}
+                  subtitle="Assigned by your Program Administrator"
+                  badge={mayaAssignedSurvey.completed ? 'Completed' : 'Assigned'}
+                  badgeColor={mayaAssignedSurvey.completed ? 'emerald' : 'amber'}
+                  icon={Star}
+                >
+                  {mayaAssignedSurvey.completed ? (
+                    <div className="text-xs text-emerald-700 font-semibold py-2">
+                      Thank you! Your survey for {mayaAssignedSurvey.siteCode} has been submitted.
+                    </div>
+                  ) : (
+                    <div className="space-y-3 pt-1">
+                      <select value={surveyScore} onChange={(e) => setSurveyScore(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white">
+                        <option>5 - Exceptional Preceptor & Equipment</option>
+                        <option>4 - Good Clinical Volume & Support</option>
+                        <option>3 - Adequate Experience</option>
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Feedback on preceptor guidance and exam volume..."
+                        value={surveyComment}
+                        onChange={(e) => setSurveyComment(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssignedSurveys((prev) =>
+                            prev.map((s) => (s.id === mayaAssignedSurvey.id ? { ...s, completed: true } : s))
+                          );
+                          notify(`End-of-site survey submitted for ${mayaAssignedSurvey.siteCode}.`);
+                        }}
+                        className="px-4 py-2 rounded-xl bg-[#0d9488] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Submit Survey
+                      </button>
+                    </div>
+                  )}
+                </CollapsibleSubsection>
+              )}
+
+              <CollapsibleSubsection
+                title="Dosimetry, Immunizations & BLS"
+                subtitle="Luxel badge readings, clearances & AHA BLS card"
+                badge="Compliant"
+                badgeColor="emerald"
+                icon={Radiation}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="font-bold text-[#0b1e3b]">Q3 Luxel Badge</div>
+                    <div className="text-slate-600 mt-0.5">Deep: 18 mrem (Normal)</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="font-bold text-[#0b1e3b]">AHA BLS Card</div>
+                    <div className="text-slate-600 mt-0.5">#AHA-99482 • Exp 08/2028</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="font-bold text-[#0b1e3b]">Onboarding</div>
+                    <div className="text-slate-600 mt-0.5">PPD, Flu & Drug Screen Verified</div>
+                  </div>
+                </div>
+              </CollapsibleSubsection>
+
+              <CollapsibleSubsection
+                title="Documents"
+                subtitle="Handbooks & site protocols shared with you"
+                badge={`${sharedDocs.length} PDFs`}
+                icon={FolderOpen}
+              >
+                <div className="space-y-2 pt-1 text-xs">
+                  {sharedDocs.map((doc) => (
+                    <div key={doc.id} className="p-2.5 rounded-lg bg-white border border-slate-200 flex justify-between items-center">
+                      <span className="font-semibold text-[#0b1e3b]">{doc.name}</span>
+                      <span className="text-slate-500">{doc.audience}</span>
+                    </div>
+                  ))}
+                </div>
+              </CollapsibleSubsection>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================== */}
+        {/* 2. SIMPLIFIED PROCTOR VIEW (WITH FULL STUDENT CALENDAR & ALERTS)   */}
+        {/* ================================================================== */}
+        {activeRole === 'PROCTOR' && (
+          <div className="space-y-5">
+            {/* In-App Proctor Notification Banner (Absence Alerts & New Submissions) */}
+            {proctorNotifications.filter((n) => n.unread).length > 0 && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-amber-900">
+                    <Bell className="w-4 h-4 text-amber-600" />
+                    <span>Proctor Alerts ({proctorNotifications.filter((n) => n.unread).length})</span>
+                  </div>
+                  <button
+                    onClick={() => setProctorNotifications((prev) => prev.map((n) => ({ ...n, unread: false })))}
+                    className="text-[11px] font-bold text-amber-800 underline cursor-pointer"
+                  >
+                    Mark Read
+                  </button>
+                </div>
+                {proctorNotifications
+                  .filter((n) => n.unread)
+                  .map((n) => (
+                    <div key={n.id} className="text-xs text-amber-950 bg-white/80 px-3 py-2 rounded-xl border border-amber-200/80 flex justify-between gap-2">
+                      <span>
+                        <strong>{n.title}:</strong> {n.detail}
+                      </span>
+                      <span className="text-[10px] text-amber-700 shrink-0">{n.time}</span>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {/* Compact Proctor Header */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-lg font-extrabold text-[#0b1e3b]">David P.</h1>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    Site Proctor • NYU
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">Lead Site Preceptor & Staff Supervisor, BSRS, R.T.(R)</p>
+              </div>
+              <div className="text-xs font-bold text-[#0d9488] bg-teal-50 px-3 py-1.5 rounded-xl border border-teal-200">
+                Ratio: 2 : 1 (Compliant ≤ 4:1)
+              </div>
+            </div>
+
+            {/* 3 Simplified Proctor Tabs: Shifts, Comps, Schedule */}
+            <div className="grid grid-cols-3 gap-2.5">
+              {[
+                { id: 'shifts', label: 'Shifts', icon: CheckSquare },
+                { id: 'comps', label: `Comps (${competencies.filter((c) => c.status === 'Pending Proctor').length})`, icon: ClipboardList },
+                { id: 'schedule', label: 'Schedule', icon: Calendar }
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = proctorView === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setProctorView(tab.id)}
+                    className={`p-3 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer ${
+                      active ? 'bg-[#0b1e3b] text-white border-[#0b1e3b]' : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${active ? 'text-teal-400' : 'text-[#0d9488]'}`} />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* PROCTOR TAB 1: SHIFTS */}
+            {proctorView === 'shifts' && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                <h2 className="text-base font-extrabold text-[#0b1e3b]">Student Shift Sign-Off</h2>
+                {scheduleEvents
+                  .filter((ev) => ev.proctorName === 'David P.' || ev.siteCode === 'NYU')
+                  .map((ev) => {
+                    const isVerified = verifiedShifts.includes(ev.id);
+                    return (
+                      <div key={ev.id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-sm font-bold text-[#0b1e3b]">
+                            {ev.dayLabel} • {ev.siteCode} ({ev.shiftTime})
+                          </div>
+                          <div className="text-xs text-slate-600 mt-0.5">
+                            Students: <strong>{ev.students.join(', ')}</strong> • Geofence: <span className="text-emerald-700 font-semibold">Onsite (36m)</span>
+                          </div>
+                          {ev.absentStudents?.length > 0 && (
+                            <div className="text-xs text-rose-700 font-bold mt-1">
+                              Absence Reported: {ev.absentStudents.join(', ')} ({ev.absenceReason})
+                            </div>
+                          )}
+                        </div>
+                        {isVerified ? (
+                          <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                            ✓ Verified
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              setVerifiedShifts([...verifiedShifts, ev.id]);
+                              notify(`Shift verified for ${ev.dayLabel}.`);
+                            }}
+                            className="px-4 py-2 rounded-xl bg-[#0d9488] text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            Verify Shift
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* PROCTOR TAB 2: COMPS */}
+            {proctorView === 'comps' && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                <h2 className="text-base font-extrabold text-[#0b1e3b]">Pending Competencies</h2>
+                {competencies
+                  .filter((c) => c.status === 'Pending Proctor')
+                  .map((c) => (
+                    <div key={c.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-sm text-[#0b1e3b]">{c.exam}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-[#0d9488] border border-teal-200">
+                            {c.studentShort} [Student]
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600">
+                          Site: <strong>{c.siteCode}</strong> • {c.technique}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleProctorVerifyComp(c.id)}
+                        className="px-4 py-2 rounded-xl bg-[#0d9488] hover:bg-teal-700 text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        Attest & Sign Off
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {/* PROCTOR TAB 3: FULL STUDENT CALENDAR */}
+            {proctorView === 'schedule' && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#0b1e3b]">Full Student Rotation Calendar</h2>
+                    <p className="text-xs text-slate-500">View all scheduled students, sites & supervision coverage</p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['ALL', 'NYU', 'MSK', 'LHR', 'NWH', 'MSR', 'NY'].map((code) => (
+                      <button
+                        key={code}
+                        onClick={() => setSiteFilter(code)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold cursor-pointer ${
+                          siteFilter === code ? 'bg-[#0b1e3b] text-white' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {code}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {filteredSchedule.map((ev) => (
+                    <div key={ev.id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-[#0b1e3b]">{ev.dayLabel}</span>
+                        <span className="px-2 py-0.5 rounded text-[11px] font-extrabold bg-[#0b1e3b] text-white">
+                          {ev.siteCode === 'NO_ASSIGNMENT' ? 'Didactic' : ev.siteCode}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500">{ev.shiftTime}</div>
+                      <div className="flex flex-wrap gap-1">
+                        {ev.students.map((st) => {
+                          const absent = ev.absentStudents?.includes(st);
+                          return (
+                            <span
+                              key={st}
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                absent
+                                  ? 'bg-rose-100 text-rose-800 border-rose-200 line-through'
+                                  : 'bg-white text-[#0b1e3b] border-slate-200'
+                              }`}
+                            >
+                              {st} [Student]
+                            </span>
+                          );
+                        })}
+                      </div>
+                      <div className="pt-1.5 border-t border-slate-200/70 text-[11px]">
+                        {ev.proctorName ? (
+                          <span className="font-bold text-emerald-700">
+                            Proctor: {ev.proctorName} ({ev.proctorRole === 'SITE_PROCTOR' ? 'Site' : 'Staff'})
+                          </span>
+                        ) : (
+                          <span className="font-bold text-rose-600">Unassigned Proctor</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* ============================================================== */}
+            {/* COLLAPSED BY DEFAULT SUBSECTIONS (PROCTOR)                     */}
+            {/* ============================================================== */}
+            <div className="space-y-2.5 pt-2">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 px-1">
+                More Details (Click to Expand)
+              </div>
+
+              <CollapsibleSubsection
+                title="Credentials (NYS DOH, ARRT & BLS)"
+                subtitle="Active regulatory licenses for clinical supervision"
+                badge="Compliant"
+                badgeColor="emerald"
+                icon={ShieldCheck}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="font-bold text-[#0b1e3b]">NYS DOH License</div>
+                    <div className="text-slate-600 mt-0.5">NYS-RT-074118 (Exp 2027-11-30)</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="font-bold text-[#0b1e3b]">ARRT Registry</div>
+                    <div className="text-slate-600 mt-0.5">ARRT-389210 • R.T.(R) Active</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="font-bold text-[#0b1e3b]">BLS Card</div>
+                    <div className="text-slate-600 mt-0.5">Valid through 2027-06-01</div>
+                  </div>
+                </div>
+              </CollapsibleSubsection>
+
+              <CollapsibleSubsection
+                title="Student Evaluation"
+                subtitle="Submit weekly professionalism & readiness feedback"
+                badge="Optional"
+                icon={Award}
+              >
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <input
+                    type="text"
+                    placeholder="Enter evaluation note for Maya L. or Marcus V...."
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => notify('Student evaluation saved.')}
+                    className="px-4 py-2 rounded-xl bg-[#0b1e3b] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              </CollapsibleSubsection>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================== */}
+        {/* 3. PROGRAM ADMINISTRATOR & SCHEDULING PORTAL                       */}
+        {/* ================================================================== */}
+        {activeRole === 'ADMIN' && (
+          <div className="space-y-5">
+            {/* Top-of-Page Supervision & Staffing Shortfall Alert Banner */}
+            {shortfallEvents.length > 0 && (
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs text-rose-900">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>
+                    <strong>Supervision Alert:</strong> {shortfallEvents.length} site shift(s) missing a Site or Staff Proctor.
+                  </span>
+                </div>
+                <button
+                  onClick={() => setAssigningEventId(shortfallEvents[0].id)}
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-extrabold cursor-pointer"
+                >
+                  Assign Proctor
+                </button>
+              </div>
+            )}
+
+            {/* Simplified 3-Tab Admin Navigation: Schedule, Sites, Comms */}
+            <div className="grid grid-cols-3 gap-2.5">
+              {[
+                { id: 'schedule', label: 'Schedule', icon: Calendar },
+                { id: 'sites', label: 'Sites', icon: Building2 },
+                { id: 'comms', label: 'Comms', icon: Mail }
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = adminView === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setAdminView(tab.id)}
+                    className={`p-3 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer ${
+                      active ? 'bg-[#0b1e3b] text-white border-[#0b1e3b]' : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${active ? 'text-teal-400' : 'text-[#0d9488]'}`} />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* ADMIN TAB 1: SCHEDULE */}
+            {adminView === 'schedule' && (
+              <div className="space-y-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs space-y-4">
+                  {/* Cushioned Multi-Site Code Filter Pills */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {['ALL', 'NYU', 'MSK', 'LHR', 'NWH', 'MSR', 'NY', 'NO_ASSIGNMENT'].map((code) => (
+                        <button
+                          key={code}
+                          onClick={() => setSiteFilter(code)}
+                          className={`px-3 py-1 rounded-full text-xs font-extrabold transition-all cursor-pointer ${
+                            siteFilter === code
+                              ? 'bg-[#0b1e3b] text-white shadow-2xs'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {code}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Schedule Day Cards with Proctor Supervision Capsules */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {filteredSchedule.map((ev) => {
+                      const siteMeta = CLINICAL_SITES.find((s) => s.code === ev.siteCode);
+                      const needsProctor = siteMeta?.requiresSiteProctor && ev.students.length > 0 && !ev.proctorName;
+
+                      return (
+                        <div key={ev.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-extrabold text-[#0b1e3b]">{ev.dayLabel}</span>
+                            <span className="px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-[#0b1e3b] text-white">
+                              {ev.siteCode}
+                            </span>
+                          </div>
+
+                          <div className="text-xs text-slate-500">{ev.shiftTime}</div>
+
+                          {/* Student Pills */}
+                          <div className="flex flex-wrap gap-1.5">
+                            {ev.students.map((st) => {
+                              const absent = ev.absentStudents?.includes(st);
+                              return (
+                                <span
+                                  key={st}
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                    absent
+                                      ? 'bg-rose-100 text-rose-800 border-rose-200'
+                                      : 'bg-white border-slate-200 text-[#0b1e3b]'
+                                  }`}
+                                >
+                                  {st} <span className="text-[#0d9488]">{absent ? '[Absent]' : '[Student]'}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+
+                          {/* Proctor Supervision Capsule or Rose Red Shortfall Alert */}
+                          <div className="pt-2 border-t border-slate-200/80">
+                            {ev.proctorName ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                                <UserCheck className="w-3.5 h-3.5" />
+                                <span>
+                                  {ev.siteCode}: {ev.proctorName} ({ev.proctorRole === 'SITE_PROCTOR' ? 'Site Proctor' : 'Staff Proctor'})
+                                </span>
+                              </span>
+                            ) : needsProctor ? (
+                              <button
+                                onClick={() => setAssigningEventId(ev.id)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 cursor-pointer"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                                <span>: Assign Proctor</span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic">No Site Proctor Required</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Collapsed by Default Admin Scheduling Tools */}
+                <div className="space-y-2.5">
+                  <CollapsibleSubsection
+                    title="Auto-Scheduler (Fair & Balanced)"
+                    subtitle="Enforce No-Repeat Site, Site Type Diversity & Home-Address Distance"
+                    badge="Rules Ready"
+                    badgeColor="teal"
+                    icon={Sliders}
+                  >
+                    <div className="space-y-3 pt-1 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          value={cohortName}
+                          onChange={(e) => setCohortName(e.target.value)}
+                          className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                        />
+                        <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-300">
+                          <span className="text-slate-500">Min Hours:</span>
+                          <input
+                            type="number"
+                            value={minHoursTarget}
+                            onChange={(e) => setMinHoursTarget(Number(e.target.value))}
+                            className="w-16 font-bold text-[#0b1e3b]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-4">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input type="checkbox" checked={noRepeatSiteRule} onChange={(e) => setNoRepeatSiteRule(e.target.checked)} className="accent-[#0d9488]" />
+                          <span>No-Repeat Site Rule</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input type="checkbox" checked={balanceDistanceRule} onChange={(e) => setBalanceDistanceRule(e.target.checked)} className="accent-[#0d9488]" />
+                          <span>Balance Distance & Competency Gaps</span>
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRunFairCohortRotation}
+                        className="px-4 py-2 rounded-xl bg-[#0d9488] text-white font-extrabold cursor-pointer"
+                      >
+                        Generate Balanced Rotation
+                      </button>
+                    </div>
+                  </CollapsibleSubsection>
+
+                  <CollapsibleSubsection
+                    title="Ad-Hoc Schedule Exceptions"
+                    subtitle="Assign one-off shifts, custom hours, or didactic blocks"
+                    icon={Plus}
+                  >
+                    <form onSubmit={handleCreateAdHoc} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
+                      <input type="text" value={adHocTitle} onChange={(e) => setAdHocTitle(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white" />
+                      <select value={adHocSite} onChange={(e) => setAdHocSite(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold">
+                        {CLINICAL_SITES.map((s) => (
+                          <option key={s.code} value={s.code}>{s.code}</option>
+                        ))}
+                      </select>
+                      <input type="text" value={adHocTime} onChange={(e) => setAdHocTime(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white" />
+                      <button type="submit" className="px-3 py-2 rounded-xl bg-[#0b1e3b] text-white font-bold cursor-pointer">
+                        Assign to {adHocTarget}
+                      </button>
+                    </form>
+                  </CollapsibleSubsection>
+                </div>
+              </div>
+            )}
+
+            {/* ADMIN TAB 2: SITES & ROSTERS */}
+            {adminView === 'sites' && (
+              <div className="space-y-3">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                  <h2 className="text-base font-extrabold text-[#0b1e3b]">Clinical Sites</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {CLINICAL_SITES.filter((s) => s.code !== 'NO_ASSIGNMENT').map((site) => (
+                      <div key={site.code} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-1.5">
+                        <div className="flex justify-between items-center">
+                          <span className="font-extrabold text-sm text-[#0b1e3b]">
+                            {site.code} — {site.name}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                            Cap: {site.studentCapacity}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {site.tags.map((t) => (
+                            <span key={t} className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-600">
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <CollapsibleSubsection
+                  title="Rosters & Regulatory Credentials"
+                  subtitle="Students, Proctors, Staff Techs & NYS DOH / ARRT / BLS tracking"
+                  badge={`${USER_ROSTER.length} Users`}
+                  badgeColor="teal"
+                  icon={Users}
+                >
+                  <div className="space-y-2 pt-1 text-xs">
+                    {USER_ROSTER.map((u) => (
+                      <div key={u.id} className="p-3 rounded-xl bg-white border border-slate-200 flex flex-wrap justify-between items-center gap-2">
+                        <div>
+                          <strong className="text-[#0b1e3b]">{u.fullName}</strong> ({u.shortName}) • <span className="text-slate-500">{u.title}</span>
+                          {u.nysDohLicense && (
+                            <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                              {u.nysDohLicense} • {u.arrtId} • BLS Exp: {u.blsExp}
+                            </div>
+                          )}
+                          {u.address && <div className="text-[11px] text-slate-500 mt-0.5">{u.phone} • {u.address}</div>}
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full font-bold bg-slate-100 text-[#0b1e3b]">{u.role}</span>
+                      </div>
+                    ))}
+                  </div>
+                </CollapsibleSubsection>
+              </div>
+            )}
+
+            {/* ADMIN TAB 3: COMMS, SURVEYS, CONTRACTS & KPIs */}
+            {adminView === 'comms' && (
+              <div className="space-y-3">
+                {/* Student Progression KPI Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">Avg Hours</div>
+                    <div className="text-xl font-extrabold text-[#0b1e3b] mt-1">173 / 240h</div>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">Mandatory Pace</div>
+                    <div className="text-xl font-extrabold text-[#0d9488] mt-1">88%</div>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">Site Rating</div>
+                    <div className="text-xl font-extrabold text-emerald-700 mt-1">4.8 / 5.0</div>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">Flagged</div>
+                    <div className="text-xl font-extrabold text-amber-600 mt-1">1 (Jordan R.)</div>
+                  </div>
+                </div>
+
+                {/* Assign End-of-Site Surveys to Students */}
+                <CollapsibleSubsection
+                  title="Assign End-of-Site Surveys"
+                  subtitle="Control when students see and submit end-of-rotation site evaluations"
+                  badge={mayaAssignedSurvey ? 'Assigned to Maya L.' : 'Unassigned'}
+                  badgeColor={mayaAssignedSurvey ? 'teal' : 'slate'}
+                  icon={Star}
+                >
+                  <div className="space-y-2 pt-1 text-xs">
+                    {assignedSurveys.map((srv) => (
+                      <div key={srv.id} className="p-3 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+                        <div>
+                          <strong className="text-[#0b1e3b]">{srv.studentShort}</strong> • Site: <strong>{srv.siteCode}</strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAssignedSurveys((prev) =>
+                              prev.map((s) => (s.id === srv.id ? { ...s, assigned: !s.assigned } : s))
+                            );
+                            notify(!srv.assigned ? `End-of-site survey assigned to ${srv.studentShort}.` : `Survey unassigned.`);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer ${
+                            srv.assigned ? 'bg-emerald-100 text-emerald-800' : 'bg-[#0b1e3b] text-white'
+                          }`}
+                        >
+                          {srv.assigned ? '✓ Assigned (Click to Revoke)' : 'Assign Survey to Student'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </CollapsibleSubsection>
+
+                <CollapsibleSubsection
+                  title="Email Templates & Trigger Rules"
+                  subtitle="Manage automated alerts (Assignments, Shortfalls, Student Absences)"
+                  badge={`${emailTemplates.length} Rules`}
+                  badgeColor="teal"
+                  icon={Mail}
+                >
+                  <div className="space-y-3 pt-1 text-xs">
+                    <div className="flex flex-wrap gap-2">
+                      <select value={emailRecipientGroup} onChange={(e) => setEmailRecipientGroup(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold">
+                        <option>Site: NYU (Students & Proctors)</option>
+                        <option>Group: All Site Proctors</option>
+                        <option>Cohort: Class of 2027 - Cohort A</option>
+                      </select>
+                      <select value={selectedTemplateId} onChange={(e) => setSelectedTemplateId(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white">
+                        {emailTemplates.map((t) => (
+                          <option key={t.id} value={t.id}>{t.code} ({t.trigger})</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => notify(`Dispatched template to ${emailRecipientGroup}.`)}
+                        className="px-4 py-2 rounded-xl bg-[#0d9488] text-white font-bold cursor-pointer"
+                      >
+                        Send Dispatch
+                      </button>
+                    </div>
+                  </div>
+                </CollapsibleSubsection>
+
+                <CollapsibleSubsection
+                  title="Contracts & Termination Terms"
+                  subtitle="Expiration dates, notice windows & termination rules"
+                  badge="6 Active"
+                  icon={Briefcase}
+                >
+                  <div className="space-y-2 pt-1 text-xs">
+                    {CLINICAL_SITES.filter((s) => s.code !== 'NO_ASSIGNMENT').map((site) => (
+                      <div key={site.code} className="p-3 rounded-xl bg-white border border-slate-200 space-y-1">
+                        <div className="flex justify-between font-bold text-[#0b1e3b]">
+                          <span>{site.code} — {site.name}</span>
+                          <span className="text-teal-700">Ends: {site.contractEnd} ({site.terminationNoticeDays}d Notice)</span>
+                        </div>
+                        <div className="text-slate-600">{site.terminationRules}</div>
+                      </div>
+                    ))}
+                  </div>
+                </CollapsibleSubsection>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

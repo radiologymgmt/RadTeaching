@@ -1,0 +1,6 @@
+{
+  "name": "RadTeaching Clinical Competency Portal",
+  "description": "Clinical Competency & Verification Portal by RADMANAGEMENT LLC for radiography students, clinical proctors, and program administrators.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
