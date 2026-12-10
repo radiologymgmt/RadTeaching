@@ -13,7 +13,7 @@ import {
 import { SITE_FILTER_CODES } from '../data/clinicalData';
 import { ClinicalSite, ScheduleEvent } from '../types';
 
-export type ScheduleDateViewMode = 'today' | 'week' | 'month' | 'custom';
+export type ScheduleDateViewMode = 'today' | 'week' | 'month' | 'custom' | 'all';
 
 interface RotationScheduleCalendarProps {
   mode: 'student' | 'proctor' | 'admin';
@@ -118,13 +118,13 @@ export const RotationScheduleCalendar: React.FC<RotationScheduleCalendarProps> =
 }) => {
   const isMobile = variant === 'mobile';
   const todayIso = useMemo(() => getLocalTodayIso(), []);
-  const [dateView, setDateView] = useState<ScheduleDateViewMode>('today');
+  const [dateView, setDateView] = useState<ScheduleDateViewMode>('week');
   const [anchorDate, setAnchorDate] = useState<string>(todayIso);
   const [customStart, setCustomStart] = useState<string>(getWeekBounds(todayIso).start);
   const [customEnd, setCustomEnd] = useState<string>(getWeekBounds(todayIso).end);
 
   const activeDateRange = useMemo(() => {
-    if (!enableDateFilters) return null;
+    if (!enableDateFilters || dateView === 'all') return null;
     if (dateView === 'today') {
       return {
         start: anchorDate,
@@ -194,16 +194,17 @@ export const RotationScheduleCalendar: React.FC<RotationScheduleCalendarProps> =
       mode === 'student'
         ? (['ALL', 'NYU', 'MSK', 'LHR', 'NY', 'NO_ASSIGNMENT'] as string[])
         : [...SITE_FILTER_CODES];
-    // Include any custom ad-hoc site codes created at runtime
+    // Include ALL configured clinical sites (e.g. newly saved MSK or custom facilities)
+    // plus any ad-hoc event site codes created at runtime.
+    const siteCodes = clinicalSites
+      .filter((s) => !s.archived && s.code)
+      .map((s) => s.code);
+    const eventCodes = events.map((e) => e.siteCode).filter(Boolean);
     const extraCodes = Array.from(
-      new Set(
-        events
-          .map((e) => e.siteCode)
-          .filter((code) => code && !base.includes(code))
-      )
+      new Set([...siteCodes, ...eventCodes].filter((code) => code && !base.includes(code)))
     );
     return [...base, ...extraCodes];
-  }, [mode, events]);
+  }, [mode, clinicalSites, events]);
 
   const formatRoleLabel = (role: string) => {
     switch (role) {
@@ -273,8 +274,8 @@ export const RotationScheduleCalendar: React.FC<RotationScheduleCalendarProps> =
         </div>
       </div>
 
-      {/* Date Filter Bar (Today / Weekly / Monthly / Custom Date Range) */}
-      {enableDateFilters && activeDateRange && (
+      {/* Date Filter Bar (Today / Weekly / Monthly / Custom Date Range / All Dates) */}
+      {enableDateFilters && (
         <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#041434]/85 border border-slate-200 dark:border-sky-500/20 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
@@ -283,6 +284,7 @@ export const RotationScheduleCalendar: React.FC<RotationScheduleCalendarProps> =
                 { id: 'week', label: 'Weekly' },
                 { id: 'month', label: 'Monthly' },
                 { id: 'custom', label: 'Custom Range' },
+                { id: 'all', label: 'All Scheduled' },
               ] as const
             ).map((opt) => (
               <button
@@ -305,7 +307,11 @@ export const RotationScheduleCalendar: React.FC<RotationScheduleCalendarProps> =
             ))}
           </div>
 
-          {dateView === 'custom' ? (
+          {dateView === 'all' ? (
+            <div className="text-xs font-bold text-sky-700 dark:text-sky-300">
+              Showing all scheduled rotations ({visibleEvents.length} shifts)
+            </div>
+          ) : dateView === 'custom' ? (
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
                 <span>From</span>
@@ -338,7 +344,7 @@ export const RotationScheduleCalendar: React.FC<RotationScheduleCalendarProps> =
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
                 <span className="px-2 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
-                  {activeDateRange.label}
+                  {activeDateRange?.label}
                 </span>
                 <button
                   type="button"
@@ -387,14 +393,25 @@ export const RotationScheduleCalendar: React.FC<RotationScheduleCalendarProps> =
             ) : null}
             .
           </div>
-          {enableDateFilters && dateView === 'today' && (
-            <button
-              type="button"
-              onClick={() => setDateView('week')}
-              className="px-3 py-1.5 rounded-lg bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434] text-xs font-bold cursor-pointer"
-            >
-              Switch to Weekly View
-            </button>
+          {enableDateFilters && dateView !== 'all' && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {dateView === 'today' && (
+                <button
+                  type="button"
+                  onClick={() => setDateView('week')}
+                  className="px-3 py-1.5 rounded-lg bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434] text-xs font-bold cursor-pointer"
+                >
+                  Switch to Weekly View
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDateView('all')}
+                className="px-3 py-1.5 rounded-lg bg-slate-900 text-white dark:bg-sky-500/25 dark:text-sky-200 border border-sky-400/30 text-xs font-bold cursor-pointer"
+              >
+                Show All Scheduled Dates
+              </button>
+            </div>
           )}
         </div>
       ) : (

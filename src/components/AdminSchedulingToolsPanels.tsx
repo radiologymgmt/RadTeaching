@@ -20,13 +20,29 @@ import {
 } from '../types';
 import { feetToMeters, metersToFeet, resolveAddressToCoords } from '../utils/geofence';
 
-const SITE_TYPE_PRESETS = [
-  'Level 1 Trauma & Academic Medical Center',
-  'Oncology & Specialized Diagnostic Imaging',
-  'Outpatient Diagnostic & MRI/CT Network',
-  'Community Hospital & Emergency Imaging',
-  'Tertiary Academic Hospital & Fluoroscopy',
-  'Regional Heart & Diagnostic Center',
+const FACILITY_TYPE_OPTIONS = [
+  'Level 1 Trauma Center',
+  'Academic Medical Center',
+  'Oncology / Cancer Center',
+  'Community Hospital',
+  'Outpatient Imaging Center',
+  'Specialty / Orthopedic Clinic',
+  'Pediatric Hospital',
+  'Urgent Care / Ambulatory',
+  'VA / Federal Medical Center',
+];
+
+const MODALITY_OPTIONS = [
+  'General Radiography',
+  'Fluoroscopy',
+  'Surgical / OR C-Arm',
+  'Portable / Mobile',
+  'CT',
+  'MRI',
+  'Interventional Radiology (IR)',
+  'Mammography',
+  'Ultrasound',
+  'Nuclear Medicine',
 ];
 
 interface FairCohortAutoSchedulerProps {
@@ -461,6 +477,8 @@ interface ClinicalSitesTagsCapacityPanelProps {
     name: string;
     code: string;
     type: string;
+    facilityType: string;
+    modalities: string[];
     address: string;
     geofenceRadiusFeet: number;
     studentCapacity: number;
@@ -470,6 +488,8 @@ interface ClinicalSitesTagsCapacityPanelProps {
     name: string;
     code: string;
     type: string;
+    facilityType: string;
+    modalities: string[];
     address: string;
     geofenceRadiusFeet: number;
     studentCapacity: number;
@@ -490,18 +510,26 @@ export const ClinicalSitesTagsCapacityPanel: React.FC<ClinicalSitesTagsCapacityP
 
   const [siteName, setSiteName] = useState('');
   const [siteCode, setSiteCode] = useState('');
-  const [siteType, setSiteType] = useState(SITE_TYPE_PRESETS[0]);
+  const [facilityType, setFacilityType] = useState(FACILITY_TYPE_OPTIONS[0]);
+  const [modalities, setModalities] = useState<string[]>(['General Radiography']);
   const [siteAddress, setSiteAddress] = useState('');
   const [siteRadiusFeet, setSiteRadiusFeet] = useState('800');
   const [siteCapacity, setSiteCapacity] = useState('4');
 
   const isMobile = variant === 'mobile';
 
+  const toggleModality = (mod: string) => {
+    setModalities((prev) =>
+      prev.includes(mod) ? (prev.length > 1 ? prev.filter((m) => m !== mod) : prev) : [...prev, mod]
+    );
+  };
+
   const resetSiteForm = () => {
     setEditingSiteId(null);
     setSiteName('');
     setSiteCode('');
-    setSiteType(SITE_TYPE_PRESETS[0]);
+    setFacilityType(FACILITY_TYPE_OPTIONS[0]);
+    setModalities(['General Radiography']);
     setSiteAddress('');
     setSiteRadiusFeet('800');
     setSiteCapacity('4');
@@ -517,7 +545,14 @@ export const ClinicalSitesTagsCapacityPanel: React.FC<ClinicalSitesTagsCapacityP
     setEditingSiteId(site.id);
     setSiteName(site.name);
     setSiteCode(site.code);
-    setSiteType(site.type);
+    setFacilityType(site.facilityType || site.type.split('·')[0].trim() || FACILITY_TYPE_OPTIONS[0]);
+    setModalities(
+      site.modalities && site.modalities.length > 0
+        ? site.modalities
+        : site.competencyStrengths && site.competencyStrengths.length > 0
+        ? site.competencyStrengths
+        : ['General Radiography']
+    );
     setSiteAddress(site.address || '');
     setSiteRadiusFeet(
       String(site.geofenceRadiusFeet ?? metersToFeet(site.geofenceRadiusMeters))
@@ -540,13 +575,18 @@ export const ClinicalSitesTagsCapacityPanel: React.FC<ClinicalSitesTagsCapacityP
         .join('')
         .toUpperCase()
         .slice(0, 4);
+    const cleanFacilityType = facilityType.trim() || FACILITY_TYPE_OPTIONS[0];
+    const cleanModalities = modalities.length > 0 ? modalities : ['General Radiography'];
+    const combinedSummary = `${cleanFacilityType} · ${cleanModalities.join(', ')}`;
 
     if (editingSiteId && onUpdateSite) {
       onUpdateSite({
         id: editingSiteId,
         name: siteName.trim(),
         code: derivedCode,
-        type: siteType.trim() || SITE_TYPE_PRESETS[0],
+        type: combinedSummary,
+        facilityType: cleanFacilityType,
+        modalities: cleanModalities,
         address: siteAddress.trim(),
         geofenceRadiusFeet: feet,
         studentCapacity: cap,
@@ -555,7 +595,9 @@ export const ClinicalSitesTagsCapacityPanel: React.FC<ClinicalSitesTagsCapacityP
       onCreateSite({
         name: siteName.trim(),
         code: derivedCode,
-        type: siteType.trim() || SITE_TYPE_PRESETS[0],
+        type: combinedSummary,
+        facilityType: cleanFacilityType,
+        modalities: cleanModalities,
         address: siteAddress.trim(),
         geofenceRadiusFeet: feet,
         studentCapacity: cap,
@@ -653,21 +695,49 @@ export const ClinicalSitesTagsCapacityPanel: React.FC<ClinicalSitesTagsCapacityP
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-sky-300 mb-1">
-                Facility Type / Modality Focus *
+                Facility Type *
               </label>
-              <input
-                type="text"
-                list="config-site-type-presets"
+              <select
                 required
-                value={siteType}
-                onChange={(e) => setSiteType(e.target.value)}
+                value={facilityType}
+                onChange={(e) => setFacilityType(e.target.value)}
                 className={inputClass}
-              />
-              <datalist id="config-site-type-presets">
-                {SITE_TYPE_PRESETS.map((t) => (
-                  <option key={t} value={t} />
+              >
+                {FACILITY_TYPE_OPTIONS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
                 ))}
-              </datalist>
+                {!FACILITY_TYPE_OPTIONS.includes(facilityType) && facilityType && (
+                  <option value={facilityType}>{facilityType}</option>
+                )}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-3">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-sky-300 mb-1.5">
+                Available Modalities (Discrete Multi-Select — {modalities.length} selected) *
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {MODALITY_OPTIONS.map((mod) => {
+                  const active = modalities.includes(mod);
+                  return (
+                    <button
+                      key={mod}
+                      type="button"
+                      onClick={() => toggleModality(mod)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-sky-600 text-white border-sky-600 dark:bg-sky-400 dark:text-[#041434] dark:border-sky-400'
+                          : 'bg-white dark:bg-[#071c46] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-sky-500/25'
+                      }`}
+                    >
+                      {active && <Check className="w-3 h-3" />}
+                      <span>{mod}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="sm:col-span-2">
@@ -756,7 +826,13 @@ export const ClinicalSitesTagsCapacityPanel: React.FC<ClinicalSitesTagsCapacityP
                       {site.name}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 flex items-start gap-1">
+                  <div className="text-[11px] text-slate-700 dark:text-slate-200 font-semibold mt-1">
+                    Facility Type:{' '}
+                    <span className="text-slate-900 dark:text-white font-bold">
+                      {site.facilityType || site.type.split('·')[0].trim()}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 flex items-start gap-1">
                     <MapPin className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
                     <span>{site.address || 'Street address pending'}</span>
                   </div>
@@ -766,6 +842,18 @@ export const ClinicalSitesTagsCapacityPanel: React.FC<ClinicalSitesTagsCapacityP
                       ? ` · ${site.distanceMiles} mi avg commute`
                       : ''}
                   </div>
+                  {site.modalities && site.modalities.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {site.modalities.map((m) => (
+                        <span
+                          key={m}
+                          className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-200 text-[10px] font-bold"
+                        >
+                          {m}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">

@@ -7,6 +7,7 @@ import {
   Building2,
   Calendar,
   CalendarClock,
+  CalendarOff,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -26,17 +27,21 @@ import {
   Sparkles,
   Star,
   UserCog,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import {
+  AdminUserProfile,
   AuditEvent,
   ClinicalAppRule,
   ClinicalIncidentReport,
+  ClinicalInstructorProfile,
   ClinicalRoleCode,
   ClinicalSite,
   CohortOutcomeRecord,
   CompetencyLog,
+  CoveringTechnologist,
   CustomClinicalForm,
   CustomFormField,
   CustomFormSubmission,
@@ -51,6 +56,7 @@ import {
   PartnerJobPosting,
   ProctorInAppNotification,
   ProctorProfile,
+  ProgramHoliday,
   RemediationPlan,
   RolePermissionConfig,
   ScheduledEvaluationAlert,
@@ -85,7 +91,17 @@ import {
   AdminDashboardTilesPanel,
   AdminMainTabId,
 } from '../AdminDashboardTilesPanel';
+import { AdminHolidaysPanel } from '../AdminHolidaysPanel';
 import { AdminDirectoryManagementPanel } from '../AdminDirectoryManagementPanel';
+import {
+  AdminUserCreationPanel,
+  CreateAdminUserPayload,
+  CreateClinicalInstructorPayload,
+  CreateProctorFullPayload,
+  CreateSiteStaffTechPayload,
+  CreateStudentFullPayload,
+  UserCreationCategory,
+} from '../AdminUserCreationPanel';
 import { AdminLabReadinessCard } from '../AdminLabReadinessCard';
 import { AdminPdfReportsPanel } from '../AdminPdfReportsPanel';
 import { AdminRemediationDosimetryPanel } from '../AdminRemediationDosimetryPanel';
@@ -303,6 +319,8 @@ interface AdminDesktopViewProps {
     name: string;
     code: string;
     type: string;
+    facilityType?: string;
+    modalities?: string[];
     address: string;
     geofenceRadiusFeet: number;
     studentCapacity: number;
@@ -312,10 +330,37 @@ interface AdminDesktopViewProps {
     name: string;
     code: string;
     type: string;
+    facilityType?: string;
+    modalities?: string[];
     address: string;
     geofenceRadiusFeet: number;
     studentCapacity: number;
   }) => void;
+  adminUsers?: AdminUserProfile[];
+  clinicalInstructors?: ClinicalInstructorProfile[];
+  siteStaffTechs?: CoveringTechnologist[];
+  programHolidays?: ProgramHoliday[];
+  onCreateStudentFull?: (payload: CreateStudentFullPayload) => void;
+  onUpdateStudentFull?: (payload: CreateStudentFullPayload & { id: string }) => void;
+  onCreateProctorFull?: (payload: CreateProctorFullPayload) => void;
+  onUpdateProctorFull?: (payload: CreateProctorFullPayload & { id: string }) => void;
+  onCreateAdminUser?: (payload: CreateAdminUserPayload) => void;
+  onUpdateAdminUser?: (payload: CreateAdminUserPayload & { id: string }) => void;
+  onCreateClinicalInstructor?: (payload: CreateClinicalInstructorPayload) => void;
+  onUpdateClinicalInstructor?: (payload: CreateClinicalInstructorPayload & { id: string }) => void;
+  onCreateSiteStaffTech?: (payload: CreateSiteStaffTechPayload) => void;
+  onUpdateSiteStaffTech?: (payload: CreateSiteStaffTechPayload & { id: string }) => void;
+  onToggleArchiveUser?: (category: UserCreationCategory, id: string) => void;
+  onDeleteUser?: (category: UserCreationCategory, id: string) => void;
+  onCreateHoliday?: (payload: {
+    name: string;
+    date: string;
+    endDate?: string;
+    category: ProgramHoliday['category'];
+    notes?: string;
+  }) => void;
+  onToggleHoliday?: (holidayId: string) => void;
+  onDeleteHoliday?: (holidayId: string) => void;
   onAssignStudentRole: (payload: {
     studentId: string;
     assignedSiteId: string;
@@ -425,6 +470,8 @@ const SUBTABS_BY_MAIN: Record<
   ],
   'app-config': [
     { id: 'sites', label: 'Sites (Address & Geofence ft)', icon: Building2 },
+    { id: 'user-creation', label: 'User Creation', icon: UserPlus },
+    { id: 'holidays', label: 'Holidays', icon: CalendarOff },
     { id: 'notifications', label: 'Notifications Center', icon: Bell },
     { id: 'rules', label: 'Rules Creation', icon: Sliders },
     { id: 'emails', label: 'Email Templates', icon: Mail },
@@ -518,6 +565,25 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
   onUpdateProctor,
   onCreateSite,
   onUpdateSite,
+  adminUsers = [],
+  clinicalInstructors = [],
+  siteStaffTechs = [],
+  programHolidays = [],
+  onCreateStudentFull,
+  onUpdateStudentFull,
+  onCreateProctorFull,
+  onUpdateProctorFull,
+  onCreateAdminUser,
+  onUpdateAdminUser,
+  onCreateClinicalInstructor,
+  onUpdateClinicalInstructor,
+  onCreateSiteStaffTech,
+  onUpdateSiteStaffTech,
+  onToggleArchiveUser,
+  onDeleteUser,
+  onCreateHoliday,
+  onToggleHoliday,
+  onDeleteHoliday,
   onAssignStudentRole,
   onAssignProctorSite,
   onToggleLabRegion,
@@ -616,8 +682,8 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
           : undefined,
       icon: ClipboardCheck,
     },
-    { id: 'app-config', label: 'App Configuration', icon: Settings },
     { id: 'dashboard', label: 'Dashboard', icon: LayoutGrid },
+    { id: 'app-config', label: 'App Configuration', icon: Settings },
     { id: 'audit', label: `Audit (${auditLogs.length})`, icon: History },
   ];
 
@@ -1232,6 +1298,38 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
         </div>
       )}
 
+      {mainTab === 'app-config' && currentSubTab === 'user-creation' && (
+        <AdminUserCreationPanel
+          students={students}
+          proctors={proctors}
+          adminUsers={adminUsers}
+          clinicalInstructors={clinicalInstructors}
+          siteStaffTechs={siteStaffTechs}
+          clinicalSites={clinicalSites}
+          onCreateStudent={(payload) => onCreateStudentFull?.(payload)}
+          onUpdateStudentFull={(payload) => onUpdateStudentFull?.(payload)}
+          onCreateProctor={(payload) => onCreateProctorFull?.(payload)}
+          onUpdateProctorFull={(payload) => onUpdateProctorFull?.(payload)}
+          onCreateAdminUser={(payload) => onCreateAdminUser?.(payload)}
+          onUpdateAdminUser={(payload) => onUpdateAdminUser?.(payload)}
+          onCreateClinicalInstructor={(payload) => onCreateClinicalInstructor?.(payload)}
+          onUpdateClinicalInstructor={(payload) => onUpdateClinicalInstructor?.(payload)}
+          onCreateSiteStaffTech={(payload) => onCreateSiteStaffTech?.(payload)}
+          onUpdateSiteStaffTech={(payload) => onUpdateSiteStaffTech?.(payload)}
+          onToggleArchiveUser={(cat, id) => onToggleArchiveUser?.(cat, id)}
+          onDeleteUser={(cat, id) => onDeleteUser?.(cat, id)}
+        />
+      )}
+
+      {mainTab === 'app-config' && currentSubTab === 'holidays' && (
+        <AdminHolidaysPanel
+          holidays={programHolidays}
+          onCreateHoliday={(payload) => onCreateHoliday?.(payload)}
+          onToggleHoliday={(id) => onToggleHoliday?.(id)}
+          onDeleteHoliday={(id) => onDeleteHoliday?.(id)}
+        />
+      )}
+
       {mainTab === 'app-config' && currentSubTab === 'notifications' && (
         <PortalNotificationsPanel
           role="Admin"
@@ -1335,6 +1433,7 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
             auditLogs={auditLogs}
             incidentReports={incidentReports}
             cohortOutcomes={cohortOutcomes}
+            programHolidays={programHolidays}
             onNavigateCategory={navigateCategory}
           />
 

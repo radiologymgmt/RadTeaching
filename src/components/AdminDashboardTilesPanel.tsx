@@ -5,6 +5,7 @@ import {
   Building2,
   Calendar,
   CalendarClock,
+  CalendarOff,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -36,6 +37,7 @@ import {
   MakeUpShiftRequest,
   OnboardingCredential,
   ProctorProfile,
+  ProgramHoliday,
   RemediationPlan,
   RolePermissionConfig,
   ScheduledEvaluationAlert,
@@ -79,6 +81,7 @@ interface AdminDashboardTilesPanelProps {
   auditLogs: AuditEvent[];
   incidentReports?: ClinicalIncidentReport[];
   cohortOutcomes?: CohortOutcomeRecord[];
+  programHolidays?: ProgramHoliday[];
   onNavigateCategory: (mainTab: AdminMainTabId, subTab: string) => void;
 }
 
@@ -104,6 +107,7 @@ export const AdminDashboardTilesPanel: React.FC<AdminDashboardTilesPanelProps> =
   auditLogs,
   incidentReports = [],
   cohortOutcomes = [],
+  programHolidays = [],
   onNavigateCategory,
 }) => {
   const isMobile = variant === 'mobile';
@@ -126,6 +130,7 @@ export const AdminDashboardTilesPanel: React.FC<AdminDashboardTilesPanelProps> =
 
   // Optional Secondary Filters inside each level
   const [allFocusFilter, setAllFocusFilter] = useState<'all' | 'alerts'>('all');
+  const [moduleFilter, setModuleFilter] = useState<'ALL' | AdminMainTabId>('ALL');
   const [allStaffFilter, setAllStaffFilter] = useState<string>('ALL');
   const [cohortSiteSubFilter, setCohortSiteSubFilter] = useState<string>('ALL');
   const [siteCohortSubFilter, setSiteCohortSubFilter] = useState<string>('ALL');
@@ -551,6 +556,17 @@ export const AdminDashboardTilesPanel: React.FC<AdminDashboardTilesPanelProps> =
       targetSub: 'emails',
     },
     {
+      id: 'tile-holidays',
+      category: 'App Configuration',
+      title: 'Holidays & Excluded Days Off',
+      metric: `${programHolidays.filter((h) => h.enabled).length} Excluded`,
+      subtext: 'National holidays & custom program closures',
+      tone: 'indigo',
+      icon: CalendarOff,
+      targetMain: 'app-config',
+      targetSub: 'holidays',
+    },
+    {
       id: 'tile-roles',
       category: 'App Configuration',
       title: 'User Roles & Credentials',
@@ -617,10 +633,44 @@ export const AdminDashboardTilesPanel: React.FC<AdminDashboardTilesPanelProps> =
     },
   ];
 
-  const tiles =
+  const alertFilteredTiles =
     level === 'all' && allFocusFilter === 'alerts'
       ? allTiles.filter((t) => t.hasAlert)
       : allTiles;
+
+  const tiles =
+    moduleFilter === 'ALL'
+      ? alertFilteredTiles
+      : alertFilteredTiles.filter((t) => t.targetMain === moduleFilter);
+
+  const moduleFilterOptions: Array<{ id: 'ALL' | AdminMainTabId; label: string; count: number }> = [
+    { id: 'ALL', label: 'All Modules', count: alertFilteredTiles.length },
+    {
+      id: 'assignments',
+      label: 'Assignments',
+      count: alertFilteredTiles.filter((t) => t.targetMain === 'assignments').length,
+    },
+    {
+      id: 'student-review',
+      label: 'Student Review',
+      count: alertFilteredTiles.filter((t) => t.targetMain === 'student-review').length,
+    },
+    {
+      id: 'dashboard',
+      label: 'Dashboard',
+      count: alertFilteredTiles.filter((t) => t.targetMain === 'dashboard').length,
+    },
+    {
+      id: 'app-config',
+      label: 'App Configuration',
+      count: alertFilteredTiles.filter((t) => t.targetMain === 'app-config').length,
+    },
+    {
+      id: 'audit',
+      label: 'Audit',
+      count: alertFilteredTiles.filter((t) => t.targetMain === 'audit').length,
+    },
+  ];
 
   const toneStyle: Record<string, string> = {
     sky: 'border-sky-200 dark:border-sky-400/30 hover:border-sky-500',
@@ -878,6 +928,41 @@ export const AdminDashboardTilesPanel: React.FC<AdminDashboardTilesPanelProps> =
             )}
           </div>
         )}
+      </div>
+
+      {/* Filter Dashboard Tiles by Referenced Module */}
+      <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-2xl bg-white dark:bg-[#071c46]/90 border border-slate-200 dark:border-sky-400/25">
+        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-sky-300 px-1">
+          Filter Tiles by Module
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {moduleFilterOptions.map((opt) => {
+            const active = moduleFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setModuleFilter(opt.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434] shadow-xs'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-[#041434] dark:text-slate-300 border border-slate-200 dark:border-sky-500/25'
+                }`}
+              >
+                <span>{opt.label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums ${
+                    active
+                      ? 'bg-white/20 text-white dark:bg-[#041434]/20 dark:text-[#041434]'
+                      : 'bg-white dark:bg-[#071c46] text-sky-700 dark:text-sky-300'
+                  }`}
+                >
+                  {opt.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Category Tiles Grid — Click Any Tile to Open That Category */}

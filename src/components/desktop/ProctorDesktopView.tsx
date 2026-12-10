@@ -295,7 +295,11 @@ export const ProctorDesktopView: React.FC<ProctorDesktopViewProps> = ({
   });
 
   const eligibleCoveringTechs = review.reviewingLog
-    ? coveringTechnologists.filter((t) => t.siteId === review.reviewingLog?.siteId)
+    ? coveringTechnologists.filter(
+        (t) =>
+          t.siteId === review.reviewingLog?.siteId ||
+          (t.siteIds || []).includes(review.reviewingLog?.siteId || '')
+      )
     : [];
 
   const assignedSiteCodesLabel =

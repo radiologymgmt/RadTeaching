@@ -1,0 +1,25 @@
+{
+  "name": "RadTeaching Clinical Mobile",
+  "short_name": "RadTeaching",
+  "description": "Offline-ready hospital geofencing, bedside QR Fast-Pass verification, and ARRT competency tracking by RADMANAGEMENT LLC.",
+  "start_url": "/mobile",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#041434",
+  "theme_color": "#041434",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

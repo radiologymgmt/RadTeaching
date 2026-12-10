@@ -3,7 +3,6 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronRight,
   Download,
   LogOut,
   Monitor,
@@ -77,14 +76,17 @@ import {
   STUDENTS_DIRECTORY,
 } from './data/clinicalData';
 import {
+  AdminUserProfile,
   AuditEvent,
   CertRecord,
   ClinicalAppRule,
   ClinicalIncidentReport,
+  ClinicalInstructorProfile,
   ClinicalRoleCode,
   ClinicalSite,
   CohortOutcomeRecord,
   CompetencyLog,
+  CoveringTechnologist,
   CustomClinicalForm,
   CustomFormField,
   CustomFormSubmission,
@@ -106,6 +108,7 @@ import {
   PracticeCaseRole,
   ProctorInAppNotification,
   ProctorProfile,
+  ProgramHoliday,
   RemediationPlan,
   RepeatReasonCategory,
   RoleKey,
@@ -140,6 +143,16 @@ import {
   metersToFeet,
   resolveAddressToCoords,
 } from './utils/geofence';
+import { projectRotationsIntoScheduleEvents } from './utils/scheduleProjection';
+import { DEFAULT_NATIONAL_HOLIDAYS } from './components/AdminHolidaysPanel';
+import {
+  CreateAdminUserPayload,
+  CreateClinicalInstructorPayload,
+  CreateProctorFullPayload,
+  CreateSiteStaffTechPayload,
+  CreateStudentFullPayload,
+  UserCreationCategory,
+} from './components/AdminUserCreationPanel';
 import { auth, googleProvider } from './lib/firebase';
 import {
   appendAuditEventToCloud,
@@ -212,9 +225,6 @@ export default function App() {
   const existingModuleKeysRef = useRef<Set<WorkspaceModuleKey>>(new Set());
   const lastSavedHashesRef = useRef<Record<string, string>>({});
 
-  const [loginRoleTab, setLoginRoleTab] = useState<RoleKey>('student');
-  const [emailInput, setEmailInput] = useState('maya.lin@radteaching.edu');
-  const [passwordInput, setPasswordInput] = useState('••••••••••••');
   const [activeTab, setActiveTab] = useState('schedule');
   const [adminSubTab, setAdminSubTab] = useState('schedule');
   const [expandedSection, setExpandedSection] = useState<string | null>(null);
@@ -222,6 +232,29 @@ export default function App() {
   // Core Application State
   const [students, setStudents] = useState<StudentProfile[]>(STUDENTS_DIRECTORY);
   const [proctors, setProctors] = useState<ProctorProfile[]>(PROCTORS_DIRECTORY);
+  const [adminUsers, setAdminUsers] = useState<AdminUserProfile[]>([
+    {
+      id: 'ADM-001',
+      name: 'Program Director (RADMANAGEMENT LLC)',
+      email: 'radiologymgmt@gmail.com',
+      title: 'Program Director',
+      department: 'Radiologic Technology Program',
+      role: 'ADMIN',
+      createdAt: '2026-09-01',
+    },
+    {
+      id: 'ADM-002',
+      name: 'Mayeline Griffin',
+      email: 'mayeline.griffin@gmail.com',
+      title: 'Clinical Coordinator',
+      department: 'Radiologic Technology Program',
+      role: 'ADMIN',
+      createdAt: '2026-09-01',
+    },
+  ]);
+  const [clinicalInstructors, setClinicalInstructors] = useState<ClinicalInstructorProfile[]>([]);
+  const [siteStaffTechs, setSiteStaffTechs] =
+    useState<CoveringTechnologist[]>(COVERING_TECHNOLOGISTS);
   const [clinicalSites, setClinicalSites] = useState<ClinicalSite[]>(CLINICAL_SITES);
   const [logs, setLogs] = useState<CompetencyLog[]>(INITIAL_LOGS);
   const [certRecords, setCertRecords] = useState<CertRecord[]>(INITIAL_CERT_RECORDS);
@@ -273,6 +306,9 @@ export default function App() {
     INITIAL_SCHEDULED_EVAL_ALERTS
   );
   const [clinicalRules, setClinicalRules] = useState<ClinicalAppRule[]>(INITIAL_CLINICAL_RULES);
+  const [programHolidays, setProgramHolidays] = useState<ProgramHoliday[]>(
+    DEFAULT_NATIONAL_HOLIDAYS
+  );
   const [rolePermissions, setRolePermissions] = useState<RolePermissionConfig[]>(
     INITIAL_ROLE_PERMISSIONS
   );
@@ -404,6 +440,7 @@ export default function App() {
       if (!active) return;
       if (!user || !user.emailVerified) {
         setFirebaseUser(null);
+        setCurrentUser(null);
         setIsAdminAccount(false);
         setCloudHydrated(false);
         existingModuleKeysRef.current = new Set();
@@ -427,11 +464,17 @@ export default function App() {
           | {
               students?: StudentProfile[];
               proctors?: ProctorProfile[];
+              adminUsers?: AdminUserProfile[];
+              clinicalInstructors?: ClinicalInstructorProfile[];
+              siteStaffTechs?: CoveringTechnologist[];
               clinicalSites?: ClinicalSite[];
             }
           | undefined;
         if (roster?.students) setStudents(roster.students);
         if (roster?.proctors) setProctors(roster.proctors);
+        if (roster?.adminUsers) setAdminUsers(roster.adminUsers);
+        if (roster?.clinicalInstructors) setClinicalInstructors(roster.clinicalInstructors);
+        if (roster?.siteStaffTechs) setSiteStaffTechs(roster.siteStaffTechs);
         if (roster?.clinicalSites) setClinicalSites(roster.clinicalSites);
 
         const schedulesMod = modules.schedules as
@@ -519,6 +562,7 @@ export default function App() {
               sharedDocuments?: SharedDocumentItem[];
               scheduledEvalAlerts?: ScheduledEvaluationAlert[];
               clinicalRules?: ClinicalAppRule[];
+              programHolidays?: ProgramHoliday[];
               rolePermissions?: RolePermissionConfig[];
               customForms?: CustomClinicalForm[];
               customFormSubmissions?: CustomFormSubmission[];
@@ -533,6 +577,7 @@ export default function App() {
           setScheduledEvalAlerts(configMod.scheduledEvalAlerts);
         }
         if (configMod?.clinicalRules) setClinicalRules(configMod.clinicalRules);
+        if (configMod?.programHolidays) setProgramHolidays(configMod.programHolidays);
         if (configMod?.rolePermissions) setRolePermissions(configMod.rolePermissions);
         if (configMod?.customForms) setCustomForms(configMod.customForms);
         if (configMod?.customFormSubmissions) {
@@ -608,7 +653,14 @@ export default function App() {
 
     const uid = firebaseUser.uid;
     const snapshots: Record<WorkspaceModuleKey, Record<string, unknown>> = {
-      roster: { students, proctors, clinicalSites },
+      roster: {
+        students,
+        proctors,
+        adminUsers,
+        clinicalInstructors,
+        siteStaffTechs,
+        clinicalSites,
+      },
       schedules: {
         scheduleEvents,
         rotationAssignments,
@@ -634,6 +686,7 @@ export default function App() {
         sharedDocuments,
         scheduledEvalAlerts,
         clinicalRules,
+        programHolidays,
         rolePermissions,
         customForms,
         customFormSubmissions,
@@ -666,6 +719,9 @@ export default function App() {
     cloudHydrated,
     students,
     proctors,
+    adminUsers,
+    clinicalInstructors,
+    siteStaffTechs,
     clinicalSites,
     scheduleEvents,
     rotationAssignments,
@@ -692,6 +748,7 @@ export default function App() {
     sharedDocuments,
     scheduledEvalAlerts,
     clinicalRules,
+    programHolidays,
     rolePermissions,
     customForms,
     customFormSubmissions,
@@ -716,53 +773,14 @@ export default function App() {
     }
   };
 
-  const handleSelectLoginRole = (roleKey: RoleKey) => {
-    setLoginRoleTab(roleKey);
-    setEmailInput(DEMO_USERS[roleKey].email);
-  };
-
   const getDefaultTabForRole = (role: DemoUser['role']) => {
     if (role === 'Proctor') return 'shifts';
     if (role === 'Admin') return 'assignments';
     return 'schedule';
   };
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const user = DEMO_USERS[loginRoleTab];
-    setCurrentUser(user);
-    setActiveTab(getDefaultTabForRole(user.role));
-    setAdminSubTab('schedule');
-    setExpandedSection(null);
-    appendAudit(
-      `${user.name}`,
-      user.role,
-      'USER_SESSION_LOGIN',
-      `${user.role} Portal`,
-      'Authenticated via RadTeaching Demo Portal.'
-    );
-  };
-
-  const handleSwitchRole = (rKey: RoleKey) => {
-    if (firebaseUser && !isAdminAccount) {
-      triggerToast('Portal role switching is restricted to Program Admins.', 'error');
-      setMobileRoleSheetOpen(false);
-      return;
-    }
-    const u = DEMO_USERS[rKey];
-    setCurrentUser(
-      firebaseUser
-        ? {
-            ...u,
-            name: firebaseUser.displayName || u.name,
-            email: firebaseUser.email || u.email,
-          }
-        : u
-    );
-    setActiveTab(getDefaultTabForRole(u.role));
-    setAdminSubTab('schedule');
-    setExpandedSection(null);
-    setReviewingLog(null);
+  const handleSwitchRole = (_rKey: RoleKey) => {
+    triggerToast('Your role is strictly assigned by your organization login and cannot be switched.', 'error');
     setMobileRoleSheetOpen(false);
   };
 
@@ -787,6 +805,21 @@ export default function App() {
     setReviewingLog(null);
     setMobileRoleSheetOpen(false);
   };
+
+  // Live projected schedule combining base/ad-hoc scheduleEvents with all active rotationAssignments
+  // (ensures newly saved sites like MSK & rotations like Nick Hopkins always appear on Schedule)
+  const effectiveScheduleEvents = useMemo(
+    () =>
+      projectRotationsIntoScheduleEvents(
+        scheduleEvents,
+        rotationAssignments,
+        clinicalSites,
+        students,
+        proctors,
+        programHolidays
+      ),
+    [scheduleEvents, rotationAssignments, clinicalSites, students, proctors, programHolidays]
+  );
 
   // Filtered Radiology Exams for Student Search + Interactive Anatomical Body-Map
   const filteredRadiologyExams = useMemo(() => {
@@ -1097,8 +1130,10 @@ export default function App() {
     }
 
     const coveringTech = coveringTechId
-      ? COVERING_TECHNOLOGISTS.find(
-          (t) => t.id === coveringTechId && t.siteId === reviewingLog.siteId
+      ? siteStaffTechs.find(
+          (t) =>
+            t.id === coveringTechId &&
+            (t.siteId === reviewingLog.siteId || (t.siteIds || []).includes(reviewingLog.siteId))
         )
       : undefined;
 
@@ -1626,8 +1661,10 @@ export default function App() {
     if (!target) return;
     const verifiedAt = new Date().toLocaleString() + ' EST';
     const coveringTech = delegatedCoveringTechId
-      ? COVERING_TECHNOLOGISTS.find(
-          (t) => t.id === delegatedCoveringTechId && t.siteId === target.siteId
+      ? siteStaffTechs.find(
+          (t) =>
+            t.id === delegatedCoveringTechId &&
+            (t.siteId === target.siteId || (t.siteIds || []).includes(target.siteId))
         )
       : undefined;
 
@@ -1698,7 +1735,7 @@ export default function App() {
     const eligibleIdSet = new Set(eligibleRecords.map((r) => r.id));
     const verifiedAt = new Date().toLocaleString() + ' EST';
     const coveringTech = delegatedCoveringTechId
-      ? COVERING_TECHNOLOGISTS.find((t) => t.id === delegatedCoveringTechId)
+      ? siteStaffTechs.find((t) => t.id === delegatedCoveringTechId)
       : undefined;
 
     setAttendanceRecords((prev) =>
@@ -2266,11 +2303,13 @@ export default function App() {
     triggerToast(`Proctor ${newProctor.name} (${newProctor.id}) created (${assignedSiteLabel}).`);
   };
 
-  // Admin: Create Clinical Site (Street Address + Geofence in Feet — App Configuration → Sites)
+  // Admin: Create Clinical Site (Street Address + Geofence in Feet + Discrete Facility Type & Modalities)
   const handleCreateSite = (payload: {
     name: string;
     code: string;
     type: string;
+    facilityType?: string;
+    modalities?: string[];
     address: string;
     geofenceRadiusFeet: number;
     studentCapacity: number;
@@ -2286,13 +2325,20 @@ export default function App() {
     const coords = resolveAddressToCoords(payload.address);
     const radiusFeet = Math.max(100, Math.round(payload.geofenceRadiusFeet || 800));
     const radiusMeters = feetToMeters(radiusFeet);
+    const cleanFacilityType = payload.facilityType?.trim() || payload.type;
+    const cleanModalities =
+      payload.modalities && payload.modalities.length > 0
+        ? payload.modalities
+        : ['General Radiography'];
 
     const newSite: ClinicalSite = {
       id: `SITE-${derivedCode}-${clinicalSites.length + 1}`,
       code: derivedCode,
       name: payload.name.trim(),
       address: payload.address.trim(),
-      type: payload.type,
+      type: payload.type || `${cleanFacilityType} · ${cleanModalities.join(', ')}`,
+      facilityType: cleanFacilityType,
+      modalities: cleanModalities,
       lat: coords.lat,
       lng: coords.lng,
       geofenceRadiusMeters: radiusMeters,
@@ -2300,7 +2346,7 @@ export default function App() {
       requiresSiteProctor: true,
       studentCapacity: Math.max(1, payload.studentCapacity || 4),
       tags: ['Inpatient'],
-      competencyStrengths: ['General Radiography'],
+      competencyStrengths: cleanModalities,
       distanceMiles: 5.0,
       contractEnd: '2027-12-31',
       terminationNoticeDays: 60,
@@ -2315,9 +2361,603 @@ export default function App() {
       currentUser.role,
       'CLINICAL_SITE_CREATED',
       `${newSite.name} (${newSite.code})`,
-      `Address: ${newSite.address} | Geofence: ${radiusFeet} ft | Student Cap: ${newSite.studentCapacity} | Type: ${newSite.type}`
+      `Address: ${newSite.address} | Geofence: ${radiusFeet} ft | Student Cap: ${newSite.studentCapacity} | Facility Type: ${cleanFacilityType} | Modalities: ${cleanModalities.join(', ')}`
     );
     triggerToast(`Clinical site "${newSite.name}" (${newSite.code}) created (${radiusFeet} ft geofence).`);
+  };
+
+  // App Configuration → User Creation: Full Student, Multi-Site Proctor, Admin, Instructor, Site Staff Tech
+  const handleCreateStudentFull = (payload: CreateStudentFullPayload) => {
+    if (!currentUser) return;
+    const isPending = payload.pendingAssignment || !payload.assignedSiteId || payload.assignedSiteId === 'SITE-UNASSIGNED';
+    const site = isPending ? undefined : clinicalSites.find((s) => s.id === payload.assignedSiteId);
+    const proctor = isPending ? undefined : proctors.find((p) => p.id === payload.assignedProctorId);
+
+    const nextNum = 4 + students.length + 1;
+    const newStudent: StudentProfile = {
+      id: `STU-2027-${String(nextNum).padStart(2, '0')}`,
+      isNumber: payload.isNumber,
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone,
+      address: payload.address,
+      cohort: payload.cohort,
+      pendingAssignment: isPending,
+      assignedSiteId: site ? site.id : 'SITE-UNASSIGNED',
+      assignedSite: site ? site.name : 'Pending Assignment',
+      assignedProctorId: proctor ? proctor.id : '',
+      standing: payload.standing,
+    };
+
+    setStudents((prev) => [newStudent, ...prev]);
+
+    if (!isPending && site && payload.createRotation && payload.assignedDays.length > 0) {
+      const newRotation: SiteRotationAssignment = {
+        id: `ROT-${201 + rotationAssignments.length}`,
+        studentId: newStudent.id,
+        studentName: newStudent.name,
+        cohort: newStudent.cohort,
+        proctorId: proctor?.id || '',
+        proctorName: proctor?.name || '',
+        siteId: site.id,
+        siteName: site.name,
+        assignedDays: payload.assignedDays,
+        shiftStart: payload.shiftStart,
+        shiftEnd: payload.shiftEnd,
+        startDate: payload.startDate,
+        endDate: payload.endDate,
+        active: true,
+      };
+      setRotationAssignments((prev) => [newRotation, ...prev]);
+      ensureEndOfRotationSurvey(newStudent, site, payload.endDate);
+    }
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'STUDENT_CREATED',
+      `${newStudent.name} (${newStudent.id} / Student ID: ${payload.isNumber})`,
+      `Phone: ${payload.phone} | Address: ${payload.address} | Site: ${newStudent.assignedSite}`
+    );
+    triggerToast(
+      isPending
+        ? `Student ${newStudent.name} (ID #${payload.isNumber}) created — Pending Assignment.`
+        : `Student ${newStudent.name} (ID #${payload.isNumber}) created & scheduled at ${site?.name}.`
+    );
+  };
+
+  const handleCreateProctorFull = (payload: CreateProctorFullPayload) => {
+    if (!currentUser) return;
+    const resolvedSiteIds =
+      payload.assignedSiteIds.length > 0
+        ? payload.assignedSiteIds
+        : [clinicalSites.find((s) => s.code !== 'NO_ASSIGNMENT')?.id || ''].filter(Boolean);
+    const primarySite = clinicalSites.find((s) => s.id === resolvedSiteIds[0]) || clinicalSites[0];
+    if (!primarySite) {
+      triggerToast('Select at least one clinical site for the proctor.', 'error');
+      return;
+    }
+
+    const siteLabel =
+      resolvedSiteIds.length > 1
+        ? resolvedSiteIds
+            .map((id) => clinicalSites.find((s) => s.id === id)?.code || id)
+            .join(', ')
+        : primarySite.name;
+
+    const roleCode: ClinicalRoleCode =
+      payload.proctorCategory === 'Internal Proctor' ? 'STAFF_PROCTOR' : 'SITE_PROCTOR';
+
+    const newProctor: ProctorProfile = {
+      id: `PRC-${109 + proctors.length + 1}`,
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone || undefined,
+      proctorCategory: payload.proctorCategory,
+      role: roleCode,
+      title: payload.title,
+      assignedSiteId: primarySite.id,
+      assignedSiteIds: resolvedSiteIds,
+      assignedSite: siteLabel,
+      shift: payload.shift,
+    };
+
+    setProctors((prev) => [newProctor, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PROCTOR_CREATED',
+      `${newProctor.name} (${newProctor.id})`,
+      `Classification: ${payload.proctorCategory} (${roleCode}) | Site(s): ${siteLabel} | Shift: ${payload.shift}`
+    );
+    triggerToast(`${payload.proctorCategory} ${newProctor.name} created (${siteLabel}).`);
+  };
+
+  const handleCreateAdminUser = (payload: CreateAdminUserPayload) => {
+    if (!currentUser) return;
+    const created: AdminUserProfile = {
+      id: `ADM-${String(adminUsers.length + 1).padStart(3, '0')}`,
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone || undefined,
+      title: payload.title,
+      department: payload.department,
+      role: 'ADMIN',
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setAdminUsers((prev) => [created, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'ADMIN_USER_CREATED',
+      `${created.name} (${created.id})`,
+      `Email: ${created.email} | Title: ${created.title} | Dept: ${created.department}`
+    );
+    triggerToast(`Admin account "${created.name}" (${created.email}) created.`);
+  };
+
+  const handleCreateClinicalInstructor = (payload: CreateClinicalInstructorPayload) => {
+    if (!currentUser) return;
+    const created: ClinicalInstructorProfile = {
+      id: `INS-${String(clinicalInstructors.length + 101)}`,
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone || undefined,
+      title: payload.title,
+      department: payload.department,
+      assignedCohorts: payload.assignedCohorts,
+      role: 'CLINICAL_INSTRUCTOR',
+      canReviewProgress: true,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setClinicalInstructors((prev) => [created, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'CLINICAL_INSTRUCTOR_CREATED',
+      `${created.name} (${created.id})`,
+      `Email: ${created.email} | Progress Review Cohorts: ${created.assignedCohorts.join(', ')}`
+    );
+    triggerToast(`Clinical Instructor "${created.name}" created with student progress review access.`);
+  };
+
+  const handleCreateSiteStaffTech = (payload: CreateSiteStaffTechPayload) => {
+    if (!currentUser) return;
+    const siteIds =
+      payload.siteIds.length > 0
+        ? payload.siteIds
+        : [clinicalSites.find((s) => s.code !== 'NO_ASSIGNMENT')?.id || ''].filter(Boolean);
+    const primarySite = clinicalSites.find((s) => s.id === siteIds[0]);
+    const siteLabel =
+      siteIds.length > 1
+        ? siteIds.map((id) => clinicalSites.find((s) => s.id === id)?.code || id).join(', ')
+        : primarySite?.name || 'Assigned Clinical Site';
+
+    const created: CoveringTechnologist = {
+      id: `TECH-${Date.now().toString().slice(-4)}`,
+      name: payload.name,
+      email: payload.email || undefined,
+      phone: payload.phone || undefined,
+      credentials: payload.credentials,
+      siteId: primarySite?.id || siteIds[0] || 'SITE-NYU',
+      siteIds,
+      siteName: siteLabel,
+      role: payload.roleTitle,
+      canSignOffStudies: true,
+    };
+    setSiteStaffTechs((prev) => [created, ...prev]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SITE_STAFF_TECH_CREATED',
+      `${created.name}, ${created.credentials} (${created.id})`,
+      `Authorized Backup Study Sign-Off Site(s): ${siteLabel}`
+    );
+    triggerToast(
+      `Site Staff Tech "${created.name}" added for backup study sign-off at ${siteLabel}.`
+    );
+  };
+
+  // App Configuration → User Creation: Edit, Archive (Historical Record), and Delete for All User Types
+  const handleUpdateStudentFull = (payload: CreateStudentFullPayload & { id: string }) => {
+    if (!currentUser) return;
+    const isPending =
+      payload.pendingAssignment || !payload.assignedSiteId || payload.assignedSiteId === 'SITE-UNASSIGNED';
+    const site = isPending ? undefined : clinicalSites.find((s) => s.id === payload.assignedSiteId);
+    const proctor = isPending ? undefined : proctors.find((p) => p.id === payload.assignedProctorId);
+
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === payload.id
+          ? {
+              ...s,
+              name: payload.name,
+              email: payload.email,
+              isNumber: payload.isNumber,
+              phone: payload.phone,
+              address: payload.address,
+              cohort: payload.cohort,
+              standing: payload.standing,
+              pendingAssignment: isPending,
+              assignedSiteId: site ? site.id : 'SITE-UNASSIGNED',
+              assignedSite: site ? site.name : 'Pending Assignment',
+              assignedProctorId: proctor ? proctor.id : '',
+            }
+          : s
+      )
+    );
+
+    if (isPending) {
+      setRotationAssignments((prev) => prev.filter((r) => r.studentId !== payload.id));
+    } else if (site && payload.createRotation && payload.assignedDays.length > 0) {
+      setRotationAssignments((prev) => {
+        const exists = prev.some((r) => r.studentId === payload.id);
+        if (exists) {
+          return prev.map((r) =>
+            r.studentId === payload.id
+              ? {
+                  ...r,
+                  studentName: payload.name,
+                  cohort: payload.cohort,
+                  proctorId: proctor?.id || '',
+                  proctorName: proctor?.name || '',
+                  siteId: site.id,
+                  siteName: site.name,
+                  assignedDays: payload.assignedDays,
+                  shiftStart: payload.shiftStart,
+                  shiftEnd: payload.shiftEnd,
+                  startDate: payload.startDate,
+                  endDate: payload.endDate,
+                  active: true,
+                }
+              : r
+          );
+        }
+        return [
+          {
+            id: `ROT-${201 + prev.length}`,
+            studentId: payload.id,
+            studentName: payload.name,
+            cohort: payload.cohort,
+            proctorId: proctor?.id || '',
+            proctorName: proctor?.name || '',
+            siteId: site.id,
+            siteName: site.name,
+            assignedDays: payload.assignedDays,
+            shiftStart: payload.shiftStart,
+            shiftEnd: payload.shiftEnd,
+            startDate: payload.startDate,
+            endDate: payload.endDate,
+            active: true,
+          },
+          ...prev,
+        ];
+      });
+    }
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'STUDENT_UPDATED',
+      `${payload.name} (${payload.id})`,
+      `Student ID: ${payload.isNumber} | Site: ${site ? site.name : 'Pending Assignment'}`
+    );
+    triggerToast(`Updated student "${payload.name}".`);
+  };
+
+  const handleUpdateProctorFull = (payload: CreateProctorFullPayload & { id: string }) => {
+    if (!currentUser) return;
+    const resolvedSiteIds =
+      payload.assignedSiteIds.length > 0
+        ? payload.assignedSiteIds
+        : [clinicalSites.find((s) => s.code !== 'NO_ASSIGNMENT')?.id || ''].filter(Boolean);
+    const primarySite = clinicalSites.find((s) => s.id === resolvedSiteIds[0]) || clinicalSites[0];
+    const siteLabel =
+      resolvedSiteIds.length > 1
+        ? resolvedSiteIds
+            .map((id) => clinicalSites.find((s) => s.id === id)?.code || id)
+            .join(', ')
+        : primarySite?.name || 'Assigned Clinical Site';
+    const roleCode: ClinicalRoleCode =
+      payload.proctorCategory === 'Internal Proctor' ? 'STAFF_PROCTOR' : 'SITE_PROCTOR';
+
+    setProctors((prev) =>
+      prev.map((p) =>
+        p.id === payload.id
+          ? {
+              ...p,
+              name: payload.name,
+              email: payload.email,
+              phone: payload.phone || undefined,
+              title: payload.title,
+              proctorCategory: payload.proctorCategory,
+              role: roleCode,
+              assignedSiteId: primarySite?.id || p.assignedSiteId,
+              assignedSiteIds: resolvedSiteIds,
+              assignedSite: siteLabel,
+              shift: payload.shift,
+            }
+          : p
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PROCTOR_UPDATED',
+      `${payload.name} (${payload.id})`,
+      `${payload.proctorCategory} | Site(s): ${siteLabel}`
+    );
+    triggerToast(`Updated proctor "${payload.name}".`);
+  };
+
+  const handleUpdateAdminUser = (payload: CreateAdminUserPayload & { id: string }) => {
+    if (!currentUser) return;
+    setAdminUsers((prev) =>
+      prev.map((a) =>
+        a.id === payload.id
+          ? {
+              ...a,
+              name: payload.name,
+              email: payload.email,
+              phone: payload.phone || undefined,
+              title: payload.title,
+              department: payload.department,
+            }
+          : a
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'ADMIN_USER_UPDATED',
+      `${payload.name} (${payload.id})`,
+      payload.email
+    );
+    triggerToast(`Updated admin "${payload.name}".`);
+  };
+
+  const handleUpdateClinicalInstructor = (
+    payload: CreateClinicalInstructorPayload & { id: string }
+  ) => {
+    if (!currentUser) return;
+    setClinicalInstructors((prev) =>
+      prev.map((ins) =>
+        ins.id === payload.id
+          ? {
+              ...ins,
+              name: payload.name,
+              email: payload.email,
+              phone: payload.phone || undefined,
+              title: payload.title,
+              department: payload.department,
+              assignedCohorts: payload.assignedCohorts,
+            }
+          : ins
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'CLINICAL_INSTRUCTOR_UPDATED',
+      `${payload.name} (${payload.id})`,
+      `Cohorts: ${payload.assignedCohorts.join(', ')}`
+    );
+    triggerToast(`Updated clinical instructor "${payload.name}".`);
+  };
+
+  const handleUpdateSiteStaffTech = (payload: CreateSiteStaffTechPayload & { id: string }) => {
+    if (!currentUser) return;
+    const siteIds = payload.siteIds.length > 0 ? payload.siteIds : ['SITE-NYU'];
+    const primarySite = clinicalSites.find((s) => s.id === siteIds[0]);
+    const siteLabel =
+      siteIds.length > 1
+        ? siteIds.map((id) => clinicalSites.find((s) => s.id === id)?.code || id).join(', ')
+        : primarySite?.name || 'Assigned Clinical Site';
+
+    setSiteStaffTechs((prev) =>
+      prev.map((t) =>
+        t.id === payload.id
+          ? {
+              ...t,
+              name: payload.name,
+              email: payload.email || undefined,
+              phone: payload.phone || undefined,
+              credentials: payload.credentials,
+              role: payload.roleTitle,
+              siteId: primarySite?.id || siteIds[0],
+              siteIds,
+              siteName: siteLabel,
+            }
+          : t
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'SITE_STAFF_TECH_UPDATED',
+      `${payload.name} (${payload.id})`,
+      `Site(s): ${siteLabel}`
+    );
+    triggerToast(`Updated site staff tech "${payload.name}".`);
+  };
+
+  const handleToggleArchiveUser = (category: UserCreationCategory, id: string) => {
+    if (!currentUser) return;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    let label = id;
+    let nextArchived = true;
+
+    if (category === 'student') {
+      const target = students.find((s) => s.id === id);
+      if (!target) return;
+      label = target.name;
+      nextArchived = !target.archived;
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? { ...s, archived: nextArchived, archivedAt: nextArchived ? todayIso : undefined }
+            : s
+        )
+      );
+    } else if (category === 'proctor') {
+      const target = proctors.find((p) => p.id === id);
+      if (!target) return;
+      label = target.name;
+      nextArchived = !target.archived;
+      setProctors((prev) =>
+        prev.map((p) =>
+          p.id === id
+            ? { ...p, archived: nextArchived, archivedAt: nextArchived ? todayIso : undefined }
+            : p
+        )
+      );
+    } else if (category === 'admin') {
+      const target = adminUsers.find((a) => a.id === id);
+      if (!target) return;
+      label = target.name;
+      nextArchived = !target.archived;
+      setAdminUsers((prev) =>
+        prev.map((a) =>
+          a.id === id
+            ? { ...a, archived: nextArchived, archivedAt: nextArchived ? todayIso : undefined }
+            : a
+        )
+      );
+    } else if (category === 'instructor') {
+      const target = clinicalInstructors.find((i) => i.id === id);
+      if (!target) return;
+      label = target.name;
+      nextArchived = !target.archived;
+      setClinicalInstructors((prev) =>
+        prev.map((i) =>
+          i.id === id
+            ? { ...i, archived: nextArchived, archivedAt: nextArchived ? todayIso : undefined }
+            : i
+        )
+      );
+    } else {
+      const target = siteStaffTechs.find((t) => t.id === id);
+      if (!target) return;
+      label = target.name;
+      nextArchived = !target.archived;
+      setSiteStaffTechs((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? { ...t, archived: nextArchived, archivedAt: nextArchived ? todayIso : undefined }
+            : t
+        )
+      );
+    }
+
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      nextArchived ? 'USER_MARKED_HISTORICAL' : 'USER_RESTORED_ACTIVE',
+      `${label} (${id})`,
+      `Category: ${category} | Status: ${nextArchived ? 'Archived (Historical Record)' : 'Active'}`
+    );
+    triggerToast(
+      nextArchived
+        ? `"${label}" marked for historical records (archived).`
+        : `"${label}" restored to active directory.`
+    );
+  };
+
+  const handleDeleteUser = (category: UserCreationCategory, id: string) => {
+    if (!currentUser) return;
+    let label = id;
+    if (category === 'student') {
+      label = students.find((s) => s.id === id)?.name || id;
+      setStudents((prev) => prev.filter((s) => s.id !== id));
+      setRotationAssignments((prev) => prev.filter((r) => r.studentId !== id));
+    } else if (category === 'proctor') {
+      label = proctors.find((p) => p.id === id)?.name || id;
+      setProctors((prev) => prev.filter((p) => p.id !== id));
+    } else if (category === 'admin') {
+      label = adminUsers.find((a) => a.id === id)?.name || id;
+      setAdminUsers((prev) => prev.filter((a) => a.id !== id));
+    } else if (category === 'instructor') {
+      label = clinicalInstructors.find((i) => i.id === id)?.name || id;
+      setClinicalInstructors((prev) => prev.filter((i) => i.id !== id));
+    } else {
+      label = siteStaffTechs.find((t) => t.id === id)?.name || id;
+      setSiteStaffTechs((prev) => prev.filter((t) => t.id !== id));
+    }
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'USER_DELETED',
+      `${label} (${id})`,
+      `Removed ${category} account from directory.`
+    );
+    triggerToast(`Deleted ${category} "${label}".`);
+  };
+
+  // App Configuration → Holidays Handlers
+  const handleCreateHoliday = (payload: {
+    name: string;
+    date: string;
+    endDate?: string;
+    category: ProgramHoliday['category'];
+    notes?: string;
+  }) => {
+    if (!currentUser) return;
+    const created: ProgramHoliday = {
+      id: `HOL-CUST-${Date.now()}`,
+      name: payload.name,
+      date: payload.date,
+      endDate: payload.endDate,
+      category: payload.category,
+      enabled: true,
+      isNational: false,
+      notes: payload.notes,
+    };
+    setProgramHolidays((prev) => [...prev, created]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'HOLIDAY_ADDED',
+      `${created.name} (${created.date}${created.endDate ? ` → ${created.endDate}` : ''})`,
+      `Category: ${created.category} | Excluded from clinical schedules.`
+    );
+    triggerToast(`Added "${created.name}" — excluded from scheduled clinical days.`);
+  };
+
+  const handleToggleHoliday = (holidayId: string) => {
+    if (!currentUser) return;
+    const target = programHolidays.find((h) => h.id === holidayId);
+    if (!target) return;
+    const nextEnabled = !target.enabled;
+    setProgramHolidays((prev) =>
+      prev.map((h) => (h.id === holidayId ? { ...h, enabled: nextEnabled } : h))
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'HOLIDAY_TOGGLED',
+      `${target.name} (${target.date})`,
+      nextEnabled ? 'Excluded from clinical schedule.' : 'Included as regular clinical day.'
+    );
+    triggerToast(
+      nextEnabled
+        ? `"${target.name}" excluded from scheduled days.`
+        : `"${target.name}" re-included on schedule.`
+    );
+  };
+
+  const handleDeleteHoliday = (holidayId: string) => {
+    if (!currentUser) return;
+    const target = programHolidays.find((h) => h.id === holidayId);
+    if (!target) return;
+    setProgramHolidays((prev) => prev.filter((h) => h.id !== holidayId));
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'HOLIDAY_DELETED',
+      `${target.name} (${target.date})`,
+      'Removed custom holiday / day off.'
+    );
+    triggerToast(`Removed "${target.name}" from holidays.`);
   };
 
   // Admin: Assign / Reassign Student to Clinical Site, Lead Proctor & Rotation Date Range
@@ -2757,12 +3397,14 @@ export default function App() {
     triggerToast(`Updated proctor ${payload.name} (${payload.id}).`);
   };
 
-  // Admin: Edit Clinical Site (Street Address + Geofence in Feet — App Configuration → Sites)
+  // Admin: Edit Clinical Site (Street Address + Geofence in Feet + Discrete Facility Type & Modalities)
   const handleUpdateSite = (payload: {
     id: string;
     name: string;
     code: string;
     type: string;
+    facilityType?: string;
+    modalities?: string[];
     address: string;
     geofenceRadiusFeet: number;
     studentCapacity: number;
@@ -2772,6 +3414,9 @@ export default function App() {
     const radiusFeet = Math.max(100, Math.round(payload.geofenceRadiusFeet || 800));
     const radiusMeters = feetToMeters(radiusFeet);
     const cleanCode = payload.code.trim().toUpperCase();
+    const cleanFacilityType = payload.facilityType?.trim() || payload.type;
+    const cleanModalities =
+      payload.modalities && payload.modalities.length > 0 ? payload.modalities : undefined;
 
     setClinicalSites((prev) =>
       prev.map((site) =>
@@ -2781,6 +3426,10 @@ export default function App() {
               name: payload.name.trim(),
               code: cleanCode || site.code,
               type: payload.type,
+              facilityType: cleanFacilityType,
+              ...(cleanModalities
+                ? { modalities: cleanModalities, competencyStrengths: cleanModalities }
+                : {}),
               address: payload.address.trim(),
               lat: coords.lat,
               lng: coords.lng,
@@ -3205,14 +3854,14 @@ export default function App() {
   // Admin: Assign Proctor to Schedule Event (resolves shortfall or 4:1 ratio alert)
   const handleAssignProctorToScheduleEvent = (eventId: string, proctorId: string) => {
     if (!currentUser) return;
-    const ev = scheduleEvents.find((e) => e.id === eventId);
+    const ev = effectiveScheduleEvents.find((e) => e.id === eventId);
     const prc = proctors.find((p) => p.id === proctorId);
     if (!ev || !prc) return;
 
     const assignedAt = new Date().toLocaleString() + ' EST';
-    setScheduleEvents((prev) =>
-      prev.map((item) => {
-        if (item.id !== eventId) return item;
+    setScheduleEvents((prev) => {
+      const existsInBase = prev.some((item) => item.id === eventId);
+      const applyProctor = (item: ScheduleEvent): ScheduleEvent => {
         const activeCount = item.students.filter(
           (st) => !(item.absentStudents || []).some((a) => a.studentId === st.id)
         ).length;
@@ -3224,8 +3873,12 @@ export default function App() {
           proctorRole: prc.role || 'SITE_PROCTOR',
           status: activeCount > 4 ? ('Ratio Alert' as const) : ('Covered' as const),
         };
-      })
-    );
+      };
+      if (existsInBase) {
+        return prev.map((item) => (item.id === eventId ? applyProctor(item) : item));
+      }
+      return [applyProctor(ev), ...prev];
+    });
 
     setDispatchedEmails((prev) => [
       {
@@ -4696,7 +5349,7 @@ export default function App() {
   // ==========================================================================
   // RENDER: FULL-SCREEN LOGIN PORTAL (DESKTOP SPLIT + MOBILE NATIVE)
   // ==========================================================================
-  if (!currentUser) {
+  if (!firebaseUser || !currentUser) {
     return (
       <div className="min-h-[100dvh] w-full flex flex-col lg:grid lg:grid-cols-12 rad-canvas-bg text-slate-900 dark:text-slate-100">
         {/* Left Full-Height Brand Showcase (Desktop Only) */}
@@ -4740,28 +5393,17 @@ export default function App() {
                 },
               ].map((card) => {
                 const Icon = card.icon;
-                const active = loginRoleTab === card.key;
                 return (
-                  <button
+                  <div
                     key={card.key}
-                    type="button"
-                    onClick={() => handleSelectLoginRole(card.key)}
-                    className={`text-left p-5 rounded-xl border transition-all cursor-pointer ${
-                      active
-                        ? 'bg-white dark:bg-[#071c46] border-sky-500 dark:border-sky-400 shadow-md dark:shadow-[0_0_25px_rgba(56,189,248,0.2)]'
-                        : 'bg-white/75 dark:bg-[#071c46]/55 border-slate-200 dark:border-sky-500/20 hover:border-sky-400'
-                    }`}
+                    className="text-left p-5 rounded-xl border bg-white/80 dark:bg-[#071c46]/65 border-slate-200 dark:border-sky-500/25"
                   >
-                    <Icon
-                      className={`w-5 h-5 mb-3 ${
-                        active ? 'text-sky-600 dark:text-sky-400' : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    />
+                    <Icon className="w-5 h-5 mb-3 text-sky-600 dark:text-sky-400" />
                     <div className="text-sm font-bold text-slate-900 dark:text-white">{card.title}</div>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
                       {card.desc}
                     </p>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -4785,14 +5427,14 @@ export default function App() {
             <div>
               <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Sign In to Portal</h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-                Sign in with Google for persistent cloud accounts, or launch a quick demo role.
+                Sign in with your verified Google account to access your RadTeaching workspace.
               </p>
             </div>
 
             {/* Live Firebase Google Account Sign-In */}
             <button
               type="button"
-              disabled={isGoogleAuthBusy}
+              disabled={!authReady || isGoogleAuthBusy}
               onClick={handleGoogleSignIn}
               className="w-full min-h-[48px] px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-[#041434] dark:hover:bg-[#061d4a] border-2 border-sky-500/60 dark:border-sky-400/60 text-slate-900 dark:text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-60"
             >
@@ -4815,92 +5457,17 @@ export default function App() {
                 />
               </svg>
               <span>
-                {isGoogleAuthBusy ? 'Connecting to Firebase...' : 'Continue with Google Account'}
+                {!authReady
+                  ? 'Checking session...'
+                  : isGoogleAuthBusy
+                  ? 'Connecting to Firebase...'
+                  : 'Continue with Google Account'}
               </span>
             </button>
 
-            <div className="relative flex items-center py-0.5">
-              <div className="flex-grow border-t border-slate-200 dark:border-sky-500/20" />
-              <span className="shrink-0 mx-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-400">
-                Or Instant Demo Access
-              </span>
-              <div className="flex-grow border-t border-slate-200 dark:border-sky-500/20" />
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#041434]/80 border border-slate-200 dark:border-sky-400/20 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Authentication is required for all Student, Proctor, and Program Administrator portals. Role permissions are enforced automatically by your verified account profile.
             </div>
-
-            {/* 3-Role Switcher */}
-            <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-xl bg-slate-100 dark:bg-[#041434] border border-slate-200 dark:border-sky-500/25">
-              {[
-                { key: 'student' as RoleKey, label: 'Student', icon: Stethoscope },
-                { key: 'proctor' as RoleKey, label: 'Proctor', icon: UserCheck },
-                { key: 'admin' as RoleKey, label: 'Admin', icon: ShieldCheck },
-              ].map((item) => {
-                const Icon = item.icon;
-                const active = loginRoleTab === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => handleSelectLoginRole(item.key)}
-                    className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                      active
-                        ? 'bg-gradient-to-r from-sky-600 to-blue-700 dark:from-sky-500 dark:to-blue-600 text-white shadow-sm dark:shadow-[0_0_15px_rgba(56,189,248,0.35)]'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="whitespace-nowrap">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-sky-800 dark:text-sky-300 mb-1.5">
-                  Institutional Email ({DEMO_USERS[loginRoleTab].role})
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  className="w-full min-h-[46px] px-4 rounded-xl bg-slate-50 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-sky-500 dark:focus:border-sky-400"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-sky-800 dark:text-sky-300 mb-1.5">
-                  Security PIN / Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  className="w-full min-h-[46px] px-4 rounded-xl bg-slate-50 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-slate-900 dark:text-white text-sm focus:outline-none focus:border-sky-500 dark:focus:border-sky-400"
-                />
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#041434]/80 border border-slate-200 dark:border-sky-400/20 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
-                <span className="truncate">
-                  Demo:{' '}
-                  <strong className="text-slate-900 dark:text-white">
-                    {DEMO_USERS[loginRoleTab].name}
-                  </strong>
-                </span>
-                <span className="text-sky-700 dark:text-sky-400 font-mono shrink-0">
-                  {DEMO_USERS[loginRoleTab].id}
-                </span>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full h-12 px-4 rounded-xl bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-500 hover:to-blue-600 text-white dark:from-sky-400 dark:to-blue-600 dark:hover:from-sky-300 dark:hover:to-blue-500 dark:text-[#041434] font-extrabold text-sm shadow-md dark:shadow-[0_0_25px_rgba(56,189,248,0.4)] transition-all flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <span>Enter {DEMO_USERS[loginRoleTab].role} Portal</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </form>
           </div>
 
           <footer className="lg:hidden pt-6 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -5024,41 +5591,21 @@ export default function App() {
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-sky-400/30 rounded-full mx-auto" />
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-base font-bold text-slate-900 dark:text-white">Switch Role Portal</div>
+            <div className="text-base font-bold text-slate-900 dark:text-white">Account Profile</div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Signed in as {currentUser.name} ({currentUser.id})
+              Signed in as {currentUser.name} ({currentUser.role} · {currentUser.id})
             </p>
           </div>
           {renderThemeToggle()}
         </div>
 
-        <div className="space-y-2">
-          {(['student', 'proctor', 'admin'] as RoleKey[]).map((rKey) => {
-            const u = DEMO_USERS[rKey];
-            const active = currentUser.role === u.role;
-            return (
-              <button
-                key={rKey}
-                type="button"
-                onClick={() => handleSwitchRole(rKey)}
-                className={`w-full min-h-[52px] px-4 rounded-2xl border flex items-center justify-between text-left cursor-pointer ${
-                  active
-                    ? 'bg-sky-50 border-sky-500 text-slate-900 dark:bg-sky-500/20 dark:border-sky-400 dark:text-white'
-                    : 'bg-slate-50 border-slate-200 text-slate-700 dark:bg-[#041434] dark:border-sky-500/20 dark:text-slate-300'
-                }`}
-              >
-                <div>
-                  <div className="text-sm font-bold">{u.role} Mobile View</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">{u.name}</div>
-                </div>
-                {rKey === 'proctor' && unreadProctorNotifications.length > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-xs font-bold tabular-nums">
-                    {unreadProctorNotifications.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 dark:bg-sky-500/15 dark:border-sky-400/30">
+          <div className="text-sm font-bold text-slate-900 dark:text-white">
+            {currentUser.role} Portal (Locked to Login)
+          </div>
+          <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+            {currentUser.email}
+          </div>
         </div>
 
         <button
@@ -5117,7 +5664,7 @@ export default function App() {
           onboardingCredentials={primaryStudentOnboarding}
           clinicalSites={clinicalSites}
           proctors={proctors}
-          scheduleEvents={scheduleEvents}
+          scheduleEvents={effectiveScheduleEvents}
           siteFilter={scheduleSiteFilter}
           setSiteFilter={setScheduleSiteFilter}
           assignedSurveys={primaryStudentAssignedSurveys}
@@ -5189,10 +5736,10 @@ export default function App() {
           students={students}
           proctors={proctors}
           clinicalSites={clinicalSites}
-          scheduleEvents={scheduleEvents}
+          scheduleEvents={effectiveScheduleEvents}
           siteFilter={scheduleSiteFilter}
           setSiteFilter={setScheduleSiteFilter}
-          coveringTechnologists={COVERING_TECHNOLOGISTS}
+          coveringTechnologists={siteStaffTechs}
           proctorAttendanceRecords={proctorAttendanceRecords}
           makeUpRequests={proctorMakeUpRequests}
           proctorStudentSearch={proctorStudentSearch}
@@ -5236,7 +5783,7 @@ export default function App() {
           dosimetryReadings={dosimetryReadings}
           remediationPlans={remediationPlans}
           onboardingCredentials={onboardingCredentials}
-          scheduleEvents={scheduleEvents}
+          scheduleEvents={effectiveScheduleEvents}
           scheduleSiteFilter={scheduleSiteFilter}
           setScheduleSiteFilter={setScheduleSiteFilter}
           emailTemplates={emailTemplates}
@@ -5383,26 +5930,9 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Role Switcher */}
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#071c46] p-1 rounded-lg border border-slate-200 dark:border-sky-500/25">
-              {(['student', 'proctor', 'admin'] as RoleKey[]).map((rKey) => {
-                const u = DEMO_USERS[rKey];
-                const isCurrent = currentUser.role === u.role;
-                return (
-                  <button
-                    key={rKey}
-                    type="button"
-                    onClick={() => handleSwitchRole(rKey)}
-                    className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${
-                      isCurrent
-                        ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434]'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                    }`}
-                  >
-                    {u.role}
-                  </button>
-                );
-              })}
+            {/* Authenticated Role Badge (Locked to Login) */}
+            <div className="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-xs font-bold text-sky-800 dark:text-sky-300">
+              {currentUser.role} Portal
             </div>
 
             {renderThemeToggle()}
@@ -5464,31 +5994,14 @@ export default function App() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {/* Demo Role Switcher */}
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#071c46] border border-slate-200 dark:border-sky-500/25">
-            {(['student', 'proctor', 'admin'] as RoleKey[]).map((rKey) => {
-              const u = DEMO_USERS[rKey];
-              const isCurrent = currentUser.role === u.role;
-              return (
-                <button
-                  key={rKey}
-                  type="button"
-                  onClick={() => handleSwitchRole(rKey)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${
-                    isCurrent
-                      ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434]'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                  }`}
-                >
-                  <span>{u.role}</span>
-                  {rKey === 'proctor' && totalUnreadProctorBadge > 0 && (
-                    <span className="px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
-                      {totalUnreadProctorBadge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          {/* Authenticated Role Badge (Locked to Login) */}
+          <div className="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-xs font-bold text-sky-800 dark:text-sky-300 flex items-center gap-1.5">
+            <span>{currentUser.role} Portal</span>
+            {currentUser.role === 'Proctor' && totalUnreadProctorBadge > 0 && (
+              <span className="px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
+                {totalUnreadProctorBadge}
+              </span>
+            )}
           </div>
 
           {renderThemeToggle()}
@@ -5563,7 +6076,7 @@ export default function App() {
             onboardingCredentials={primaryStudentOnboarding}
             clinicalSites={clinicalSites}
             proctors={proctors}
-            scheduleEvents={scheduleEvents}
+            scheduleEvents={effectiveScheduleEvents}
             siteFilter={scheduleSiteFilter}
             setSiteFilter={setScheduleSiteFilter}
             assignedSurveys={primaryStudentAssignedSurveys}
@@ -5635,10 +6148,10 @@ export default function App() {
             students={students}
             proctors={proctors}
             clinicalSites={clinicalSites}
-            scheduleEvents={scheduleEvents}
+            scheduleEvents={effectiveScheduleEvents}
             siteFilter={scheduleSiteFilter}
             setSiteFilter={setScheduleSiteFilter}
-            coveringTechnologists={COVERING_TECHNOLOGISTS}
+            coveringTechnologists={siteStaffTechs}
             proctorAttendanceRecords={proctorAttendanceRecords}
             makeUpRequests={proctorMakeUpRequests}
             proctorStudentSearch={proctorStudentSearch}
@@ -5686,7 +6199,7 @@ export default function App() {
             dosimetryReadings={dosimetryReadings}
             remediationPlans={remediationPlans}
             onboardingCredentials={onboardingCredentials}
-            scheduleEvents={scheduleEvents}
+            scheduleEvents={effectiveScheduleEvents}
             scheduleSiteFilter={scheduleSiteFilter}
             setScheduleSiteFilter={setScheduleSiteFilter}
             emailTemplates={emailTemplates}
@@ -5743,6 +6256,25 @@ export default function App() {
             onUpdateProctor={handleUpdateProctor}
             onCreateSite={handleCreateSite}
             onUpdateSite={handleUpdateSite}
+            adminUsers={adminUsers}
+            clinicalInstructors={clinicalInstructors}
+            siteStaffTechs={siteStaffTechs}
+            programHolidays={programHolidays}
+            onCreateStudentFull={handleCreateStudentFull}
+            onUpdateStudentFull={handleUpdateStudentFull}
+            onCreateProctorFull={handleCreateProctorFull}
+            onUpdateProctorFull={handleUpdateProctorFull}
+            onCreateAdminUser={handleCreateAdminUser}
+            onUpdateAdminUser={handleUpdateAdminUser}
+            onCreateClinicalInstructor={handleCreateClinicalInstructor}
+            onUpdateClinicalInstructor={handleUpdateClinicalInstructor}
+            onCreateSiteStaffTech={handleCreateSiteStaffTech}
+            onUpdateSiteStaffTech={handleUpdateSiteStaffTech}
+            onToggleArchiveUser={handleToggleArchiveUser}
+            onDeleteUser={handleDeleteUser}
+            onCreateHoliday={handleCreateHoliday}
+            onToggleHoliday={handleToggleHoliday}
+            onDeleteHoliday={handleDeleteHoliday}
             onAssignStudentRole={handleAssignStudentRole}
             onAssignProctorSite={handleAssignProctorSite}
             slotRequests={slotRequests}

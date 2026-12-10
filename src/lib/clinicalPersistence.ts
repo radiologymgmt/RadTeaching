@@ -1,6 +1,7 @@
 import { User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -14,9 +15,9 @@ import {
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { AuditEvent, ClinicalSite, CompetencyLog, SharedDocumentItem } from '../types';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
   db,
   handleFirestoreError,
+  isBootstrappedAdminEmail,
   OperationType,
   storage,
 } from './firebase';
@@ -102,8 +103,7 @@ export async function ensureCloudUserAccount(user: User): Promise<{
   const privatePath = `users/${uid}/private/info`;
   const workspacePath = `workspaces/${uid}`;
   const isBootstrappedAdmin =
-    Boolean(user.emailVerified) &&
-    (user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    Boolean(user.emailVerified) && isBootstrappedAdminEmail(user.email);
 
   let profile: CloudUserProfile;
 
@@ -495,4 +495,77 @@ export async function loadCloudClinicalDocuments(uid: string): Promise<SharedDoc
   }
 
   return Array.from(results.values());
+}
+
+/**
+ * Persist mobile FCM push notification token under /users/{uid}/fcmTokens/{tokenId}.
+ * Uses a deterministic token doc ID so repeat registrations update cleanly in place.
+ */
+export async function registerFcmTokenToCloud(
+  uid: string,
+  token: string,
+  role: 'Student' | 'Proctor' | 'Admin',
+  platform: 'android' | 'ios' | 'web' = 'android',
+  appVersion = '1.0.0'
+): Promise<void> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const cleanToken = token.trim();
+  if (cleanToken.length < 20 || cleanToken.length > 4096) return;
+
+  // Deterministic alphanumeric ID from token prefix + length hash
+  let hash = 2166136261;
+  for (let i = 0; i < cleanToken.length; i++) {
+    hash ^= cleanToken.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const tokenId = sanitizeDocId(`${platform}_${(hash >>> 0).toString(36)}`, 64);
+  const path = `users/${safeUid}/fcmTokens/${tokenId}`;
+
+  try {
+    const tokenRef = doc(db, 'users', safeUid, 'fcmTokens', tokenId);
+    const snap = await getDoc(tokenRef);
+    const validRole: 'Student' | 'Proctor' | 'Admin' =
+      role === 'Admin' || role === 'Proctor' ? role : 'Student';
+
+    if (snap.exists()) {
+      await updateDoc(tokenRef, {
+        token: cleanToken,
+        platform,
+        role: validRole,
+        appVersion: clampString(appVersion, 40, '1.0.0'),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(tokenRef, {
+        id: tokenId,
+        ownerUid: safeUid,
+        token: cleanToken,
+        platform,
+        role: validRole,
+        deviceLabel: platform === 'android' ? 'Android Capacitor App' : 'Mobile Device',
+        appVersion: clampString(appVersion, 40, '1.0.0'),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeFcmTokenFromCloud(uid: string, token: string): Promise<void> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const cleanToken = token.trim();
+  if (!cleanToken) return;
+  let hash = 2166136261;
+  for (let i = 0; i < cleanToken.length; i++) {
+    hash ^= cleanToken.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const tokenId = sanitizeDocId(`android_${(hash >>> 0).toString(36)}`, 64);
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'fcmTokens', tokenId));
+  } catch {
+    // Non-fatal on sign-out
+  }
 }

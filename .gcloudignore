@@ -1,0 +1,14 @@
+.git
+.gitignore
+node_modules
+dist
+dist-mobile
+android
+ios
+.env
+.env.*
+*.log
+*.jks
+*.keystore
+firestore.rules.test.ts
+public/assets/aistudio

@@ -51,6 +51,8 @@ export type ClinicalSite = {
   name: string;
   address?: string;
   type: string;
+  facilityType?: string;
+  modalities?: string[];
   lat: number;
   lng: number;
   geofenceRadiusMeters: number;
@@ -324,13 +326,62 @@ export type ClinicalHourBankSummary = {
   flaggedDeficitShifts: ShiftAttendanceRecord[];
 };
 
+export type ProgramHoliday = {
+  id: string;
+  name: string;
+  date: string;
+  endDate?: string;
+  category:
+    | 'Federal / National Holiday'
+    | 'Academic Break'
+    | 'Clinical Site Closure'
+    | 'Custom Day Off';
+  enabled: boolean;
+  isNational?: boolean;
+  notes?: string;
+};
+
 export type CoveringTechnologist = {
   id: string;
   name: string;
+  email?: string;
+  phone?: string;
   credentials: string;
   siteId: string;
+  siteIds?: string[];
   siteName: string;
   role: string;
+  canSignOffStudies?: boolean;
+  archived?: boolean;
+  archivedAt?: string;
+};
+
+export type AdminUserProfile = {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  title: string;
+  department?: string;
+  role: 'ADMIN';
+  createdAt?: string;
+  archived?: boolean;
+  archivedAt?: string;
+};
+
+export type ClinicalInstructorProfile = {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  title: string;
+  department?: string;
+  assignedCohorts: string[];
+  role: 'CLINICAL_INSTRUCTOR';
+  canReviewProgress: boolean;
+  createdAt?: string;
+  archived?: boolean;
+  archivedAt?: string;
 };
 
 export type LikertDomainKey =
@@ -344,11 +395,15 @@ export type LikertRubricScores = Record<LikertDomainKey, number>;
 
 export type StudentProfile = {
   id: string;
+  isNumber?: string;
   name: string;
   shortName?: string;
   email: string;
   phone?: string;
   address?: string;
+  pendingAssignment?: boolean;
+  archived?: boolean;
+  archivedAt?: string;
   role?: ClinicalRoleCode;
   title?: string;
   cohort: string;
@@ -365,6 +420,10 @@ export type ProctorProfile = {
   name: string;
   shortName?: string;
   email: string;
+  phone?: string;
+  proctorCategory?: 'Site Employee' | 'Internal Proctor';
+  archived?: boolean;
+  archivedAt?: string;
   role?: ClinicalRoleCode;
   title: string;
   assignedSiteId: string;

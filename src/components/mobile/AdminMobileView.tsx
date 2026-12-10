@@ -298,6 +298,8 @@ interface AdminMobileViewProps {
     name: string;
     code: string;
     type: string;
+    facilityType?: string;
+    modalities?: string[];
     address: string;
     geofenceRadiusFeet: number;
     studentCapacity: number;
@@ -307,6 +309,8 @@ interface AdminMobileViewProps {
     name: string;
     code: string;
     type: string;
+    facilityType?: string;
+    modalities?: string[];
     address: string;
     geofenceRadiusFeet: number;
     studentCapacity: number;
@@ -573,8 +577,8 @@ export const AdminMobileView: React.FC<AdminMobileViewProps> = ({
   }> = [
     { id: 'assignments', label: 'Assign', icon: Calendar },
     { id: 'student-review', label: 'Review', icon: ClipboardCheck },
-    { id: 'app-config', label: 'Config', icon: Settings },
     { id: 'dashboard', label: 'Dash', icon: LayoutGrid },
+    { id: 'app-config', label: 'Config', icon: Settings },
     { id: 'audit', label: 'Audit', icon: History },
   ];
 

@@ -1,0 +1,59 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny everything outside explicitly authorized paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email in [
+          'radiologymgmt@gmail.com',
+          'mayeline.griffin@gmail.com'
+        ];
+    }
+
+    function isAllowedMimeType() {
+      return request.resource != null
+        && request.resource.contentType != null
+        && request.resource.contentType in [
+          'application/pdf',
+          'image/jpeg',
+          'image/png',
+          'image/webp',
+          'text/plain'
+        ];
+    }
+
+    function isWithinSizeLimit() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 26214400; // 25 MB max
+    }
+
+    // Clinical Vault: BLS/ACLS cards, immunization PDFs, site protocols, de-identified images
+    match /clinical-vault/{uid}/{fileName} {
+      allow read: if isVerified() && (
+        request.auth.uid == uid || isBootstrappedAdmin()
+      );
+
+      allow create, update: if isVerified()
+        && (request.auth.uid == uid || isBootstrappedAdmin())
+        && fileName.size() >= 1
+        && fileName.size() <= 240
+        && isAllowedMimeType()
+        && isWithinSizeLimit();
+
+      allow delete: if isVerified() && (
+        request.auth.uid == uid || isBootstrappedAdmin()
+      );
+    }
+  }
+}

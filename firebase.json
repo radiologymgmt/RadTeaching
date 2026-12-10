@@ -1,0 +1,9 @@
+{
+  "firestore": {
+    "database": "ai-studio-radteachingclini-c81d6017-6465-493d-a740-dd950dcf1067",
+    "rules": "firestore.rules"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  }
+}
