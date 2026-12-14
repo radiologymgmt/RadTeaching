@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Clock,
   GraduationCap,
+  HelpCircle,
   History,
   Layers,
   Mail,
@@ -58,7 +59,8 @@ export type AdminMainTabId =
   | 'student-review'
   | 'app-config'
   | 'dashboard'
-  | 'audit';
+  | 'audit'
+  | 'help-guide';
 
 type DashboardLevel = 'all' | 'cohort' | 'site' | 'student';
 
@@ -670,6 +672,17 @@ export const AdminDashboardTilesPanel: React.FC<AdminDashboardTilesPanelProps> =
       icon: History,
       targetMain: 'audit',
       targetSub: 'audit-log',
+    },
+    {
+      id: 'tile-help-guide',
+      category: 'App Configuration',
+      title: 'Setup, Training & Help Guide',
+      metric: '15 Guides',
+      subtext: 'Android/iPhone downloads, setup checklist & PDF manual',
+      tone: 'sky',
+      icon: HelpCircle,
+      targetMain: 'help-guide',
+      targetSub: 'guide',
     },
   ];
 

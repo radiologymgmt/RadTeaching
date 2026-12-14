@@ -15,6 +15,7 @@ import {
   FileImage,
   FilePlus2,
   GraduationCap,
+  HelpCircle,
   History,
   LayoutGrid,
   Mail,
@@ -95,6 +96,7 @@ import {
   AdminMainTabId,
 } from '../AdminDashboardTilesPanel';
 import { AdminHolidaysPanel } from '../AdminHolidaysPanel';
+import { AdminHelpGuidePanel } from '../AdminHelpGuidePanel';
 import { AdminQuizManagerPanel } from '../AdminQuizManagerPanel';
 import { AdminQuizReportsPanel } from '../AdminQuizReportsPanel';
 import { AdminDirectoryManagementPanel } from '../AdminDirectoryManagementPanel';
@@ -456,6 +458,7 @@ const DEFAULT_SUBTAB_BY_MAIN: Record<AdminMainTabId, string> = {
   'app-config': 'sites',
   dashboard: 'overview',
   audit: 'audit-log',
+  'help-guide': 'guide',
 };
 
 const SUBTABS_BY_MAIN: Record<
@@ -497,6 +500,7 @@ const SUBTABS_BY_MAIN: Record<
     { id: 'outcomes-jobs', label: 'Outcomes & Job Board', icon: GraduationCap },
   ],
   audit: [{ id: 'audit-log', label: 'Filterable Audit Trail', icon: History }],
+  'help-guide': [{ id: 'guide', label: 'Setup, Training & Help Guide', icon: HelpCircle }],
 };
 
 export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
@@ -638,7 +642,8 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
     activeTab === 'student-review' ||
     activeTab === 'app-config' ||
     activeTab === 'dashboard' ||
-    activeTab === 'audit'
+    activeTab === 'audit' ||
+    activeTab === 'help-guide'
       ? activeTab
       : 'assignments';
 
@@ -700,6 +705,7 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
     { id: 'dashboard', label: 'Dashboard', icon: LayoutGrid },
     { id: 'app-config', label: 'App Configuration', icon: Settings },
     { id: 'audit', label: `Audit (${auditLogs.length})`, icon: History },
+    { id: 'help-guide', label: 'Setup & Help', icon: HelpCircle },
   ];
 
   return (
@@ -1566,6 +1572,13 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
       {/* ==================================================================== */}
       {mainTab === 'audit' && (
         <AdminAuditTrailPanel variant="desktop" auditLogs={auditLogs} />
+      )}
+
+      {/* ==================================================================== */}
+      {/* MAIN TAB 6: SETUP, TRAINING & HELP GUIDE                             */}
+      {/* ==================================================================== */}
+      {mainTab === 'help-guide' && (
+        <AdminHelpGuidePanel onNavigateCategory={navigateCategory} />
       )}
     </div>
   );

@@ -14,6 +14,7 @@ import {
   FileImage,
   FilePlus2,
   GraduationCap,
+  HelpCircle,
   History,
   LayoutGrid,
   Mail,
@@ -90,6 +91,7 @@ import {
 } from '../AdminDashboardTilesPanel';
 import { AdminDirectoryManagementPanel } from '../AdminDirectoryManagementPanel';
 import { AdminLabReadinessCard } from '../AdminLabReadinessCard';
+import { AdminHelpGuidePanel } from '../AdminHelpGuidePanel';
 import { AdminQuizManagerPanel } from '../AdminQuizManagerPanel';
 import { AdminQuizReportsPanel } from '../AdminQuizReportsPanel';
 import { AdminPdfReportsPanel } from '../AdminPdfReportsPanel';
@@ -411,6 +413,7 @@ const DEFAULT_SUB: Record<AdminMainTabId, string> = {
   'app-config': 'sites',
   dashboard: 'overview',
   audit: 'audit-log',
+  'help-guide': 'guide',
 };
 
 const MOBILE_SUBTABS: Record<
@@ -441,6 +444,7 @@ const MOBILE_SUBTABS: Record<
     { id: 'emails', label: 'Emails', icon: Mail },
     { id: 'custom-forms', label: 'Forms', icon: FilePlus2 },
     { id: 'roles', label: 'Roles', icon: UserCog },
+    { id: 'help', label: 'Help', icon: HelpCircle },
   ],
   dashboard: [
     { id: 'overview', label: 'Levels', icon: LayoutGrid },
@@ -450,6 +454,7 @@ const MOBILE_SUBTABS: Record<
     { id: 'outcomes-jobs', label: 'Outcomes', icon: GraduationCap },
   ],
   audit: [{ id: 'audit-log', label: 'Audit', icon: History }],
+  'help-guide': [{ id: 'guide', label: 'Help', icon: HelpCircle }],
 };
 
 export const AdminMobileView: React.FC<AdminMobileViewProps> = ({
@@ -1149,6 +1154,12 @@ export const AdminMobileView: React.FC<AdminMobileViewProps> = ({
         {/* AUDIT */}
         {mainTab === 'audit' && (
           <AdminAuditTrailPanel variant="mobile" auditLogs={auditLogs} />
+        )}
+
+        {/* SETUP, TRAINING & HELP GUIDE */}
+        {(mainTab === 'help-guide' ||
+          (mainTab === 'app-config' && currentSub === 'help')) && (
+          <AdminHelpGuidePanel onNavigateCategory={(m, s) => navigateCategory(m, s)} />
         )}
       </div>
 
