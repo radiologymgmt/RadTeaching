@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -449,6 +456,7 @@ export default function App() {
   // Firebase Auth Readiness Gate & Cloud Workspace Hydration
   useEffect(() => {
     let active = true;
+    void getRedirectResult(auth).catch(() => {});
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
       if (!user || !user.emailVerified) {
@@ -811,6 +819,14 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
       triggerToast('Signed in with Google. Your clinical database is now syncing live.');
     } catch (error) {
+      const code = (error as { code?: string })?.code || '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
       const msg = error instanceof Error ? error.message : 'Sign-in cancelled.';
       if (!msg.includes('popup-closed-by-user')) {
         triggerToast(`Google sign-in failed: ${msg}`, 'error');
@@ -826,9 +842,32 @@ export default function App() {
     return 'schedule';
   };
 
-  const handleSwitchRole = (_rKey: RoleKey) => {
-    triggerToast('Your role is strictly assigned by your organization login and cannot be switched.', 'error');
+  const handleSwitchRole = (rKey: RoleKey) => {
+    if (!isAdminAccount) {
+      triggerToast('Your role is strictly assigned by your organization login and cannot be switched.', 'error');
+      setMobileRoleSheetOpen(false);
+      return;
+    }
+
+    const nextUser: DemoUser =
+      rKey === 'admin'
+        ? {
+            ...DEMO_USERS.admin,
+            name: firebaseUser?.displayName || DEMO_USERS.admin.name,
+            shortName: (firebaseUser?.displayName || DEMO_USERS.admin.name).split(' ')[0],
+            email: firebaseUser?.email || DEMO_USERS.admin.email,
+            role: 'Admin',
+          }
+        : { ...DEMO_USERS[rKey] };
+
+    setCurrentUser(nextUser);
+    setActiveTab(getDefaultTabForRole(nextUser.role));
     setMobileRoleSheetOpen(false);
+    triggerToast(
+      rKey === 'admin'
+        ? 'Returned to Program Admin portal.'
+        : `Admin Test Mode: Viewing as ${nextUser.role} (${nextUser.name}).`
+    );
   };
 
   const handleLogout = async () => {
@@ -5732,12 +5771,45 @@ export default function App() {
 
         <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 dark:bg-sky-500/15 dark:border-sky-400/30">
           <div className="text-sm font-bold text-slate-900 dark:text-white">
-            {currentUser.role} Portal (Locked to Login)
+            {currentUser.role} Portal {isAdminAccount ? '(Admin Test Mode Enabled)' : '(Locked to Login)'}
           </div>
           <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
             {currentUser.email}
           </div>
         </div>
+
+        {isAdminAccount && (
+          <div className="space-y-2">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Admin Testing — Switch Active View
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { key: 'admin' as RoleKey, label: 'Admin' },
+                  { key: 'proctor' as RoleKey, label: 'Proctor' },
+                  { key: 'student' as RoleKey, label: 'Student' },
+                ]
+              ).map((item) => {
+                const active = currentUser.role.toLowerCase() === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleSwitchRole(item.key)}
+                    className={`min-h-[44px] rounded-xl border text-xs font-extrabold cursor-pointer transition ${
+                      active
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-slate-50 dark:bg-[#041434] text-slate-700 dark:text-slate-200 border-slate-300 dark:border-sky-500/30'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <button
           type="button"
@@ -6068,10 +6140,37 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Authenticated Role Badge (Locked to Login) */}
-            <div className="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-xs font-bold text-sky-800 dark:text-sky-300">
-              {currentUser.role} Portal
-            </div>
+            {isAdminAccount ? (
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#071c46] p-1 rounded-lg border border-slate-200 dark:border-sky-500/25">
+                {(
+                  [
+                    { key: 'admin' as RoleKey, label: 'Admin' },
+                    { key: 'proctor' as RoleKey, label: 'Proctor' },
+                    { key: 'student' as RoleKey, label: 'Student' },
+                  ]
+                ).map((item) => {
+                  const active = currentUser.role.toLowerCase() === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => handleSwitchRole(item.key)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition ${
+                        active
+                          ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434]'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-xs font-bold text-sky-800 dark:text-sky-300">
+                {currentUser.role} Portal
+              </div>
+            )}
 
             {renderThemeToggle()}
 
@@ -6132,15 +6231,51 @@ export default function App() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {/* Authenticated Role Badge (Locked to Login) */}
-          <div className="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-xs font-bold text-sky-800 dark:text-sky-300 flex items-center gap-1.5">
-            <span>{currentUser.role} Portal</span>
-            {currentUser.role === 'Proctor' && totalUnreadProctorBadge > 0 && (
-              <span className="px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
-                {totalUnreadProctorBadge}
+          {/* Admin-Only Testing Role Switcher (Non-Admins remain strictly locked to login) */}
+          {isAdminAccount ? (
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#071c46] p-1 rounded-lg border border-slate-200 dark:border-sky-500/25">
+              <span className="px-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-sky-400 hidden xl:inline">
+                View As:
               </span>
-            )}
-          </div>
+              {(
+                [
+                  { key: 'admin' as RoleKey, label: 'Admin' },
+                  { key: 'proctor' as RoleKey, label: 'Proctor' },
+                  { key: 'student' as RoleKey, label: 'Student' },
+                ]
+              ).map((item) => {
+                const active = currentUser.role.toLowerCase() === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleSwitchRole(item.key)}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-bold cursor-pointer transition whitespace-nowrap flex items-center gap-1 ${
+                      active
+                        ? 'bg-sky-600 text-white dark:bg-sky-400 dark:text-[#041434] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {item.key === 'proctor' && totalUnreadProctorBadge > 0 && (
+                      <span className="px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
+                        {totalUnreadProctorBadge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-xs font-bold text-sky-800 dark:text-sky-300 flex items-center gap-1.5">
+              <span>{currentUser.role} Portal</span>
+              {currentUser.role === 'Proctor' && totalUnreadProctorBadge > 0 && (
+                <span className="px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
+                  {totalUnreadProctorBadge}
+                </span>
+              )}
+            </div>
+          )}
 
           {renderThemeToggle()}
 
@@ -6198,8 +6333,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* Full-Width Role Workspace Body */}
-      <main className="flex-1 w-full max-w-[1600px] mx-auto p-4 lg:p-6">
+      {/* Full-Width Role Workspace Body (Edge-to-Edge Full Screen on Desktop) */}
+      <main className="flex-1 w-full px-4 lg:px-6 xl:px-8 py-4 lg:py-6">
         {currentUser.role === 'Student' && (
           <StudentDesktopView
             currentUser={currentUser}
