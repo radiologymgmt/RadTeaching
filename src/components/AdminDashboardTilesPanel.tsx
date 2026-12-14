@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
+  BookOpen,
   Briefcase,
   Building2,
   Calendar,
@@ -38,6 +40,8 @@ import {
   OnboardingCredential,
   ProctorProfile,
   ProgramHoliday,
+  QuizAttempt,
+  QuizQuestion,
   RemediationPlan,
   RolePermissionConfig,
   ScheduledEvaluationAlert,
@@ -82,6 +86,8 @@ interface AdminDashboardTilesPanelProps {
   incidentReports?: ClinicalIncidentReport[];
   cohortOutcomes?: CohortOutcomeRecord[];
   programHolidays?: ProgramHoliday[];
+  quizQuestions?: QuizQuestion[];
+  quizAttempts?: QuizAttempt[];
   onNavigateCategory: (mainTab: AdminMainTabId, subTab: string) => void;
 }
 
@@ -108,6 +114,8 @@ export const AdminDashboardTilesPanel: React.FC<AdminDashboardTilesPanelProps> =
   incidentReports = [],
   cohortOutcomes = [],
   programHolidays = [],
+  quizQuestions = [],
+  quizAttempts = [],
   onNavigateCategory,
 }) => {
   const isMobile = variant === 'mobile';
@@ -587,6 +595,38 @@ export const AdminDashboardTilesPanel: React.FC<AdminDashboardTilesPanelProps> =
       icon: Printer,
       targetMain: 'dashboard',
       targetSub: 'pdf-reports',
+    },
+    {
+      id: 'tile-quiz-reports',
+      category: 'Student Review',
+      title: 'ARRT Quiz Results & Reports',
+      metric:
+        quizAttempts.length > 0
+          ? `${Math.round(
+              quizAttempts.reduce((acc, a) => acc + a.scorePercent, 0) / quizAttempts.length
+            )}% Avg (${quizAttempts.length})`
+          : '0 Attempts',
+      subtext:
+        quizAttempts.length > 0
+          ? `${Math.round(
+              (quizAttempts.filter((a) => a.passed).length / quizAttempts.length) * 100
+            )}% pass rate (≥75%) · Export CSV / PDF`
+          : 'Track student board-prep quiz readiness & run reports',
+      tone: 'sky',
+      icon: BarChart3,
+      targetMain: 'student-review',
+      targetSub: 'quiz-reports',
+    },
+    {
+      id: 'tile-quiz-bank',
+      category: 'App Configuration',
+      title: 'ARRT Quiz Question Bank',
+      metric: `${quizQuestions.filter((q) => q.active !== false).length} Active Qs`,
+      subtext: 'Add, edit, or archive ARRT Registry questions',
+      tone: 'indigo',
+      icon: BookOpen,
+      targetMain: 'app-config',
+      targetSub: 'quiz-bank',
     },
     {
       id: 'tile-incidents',

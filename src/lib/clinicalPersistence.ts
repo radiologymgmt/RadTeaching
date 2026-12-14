@@ -13,7 +13,15 @@ import {
   where,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { AuditEvent, ClinicalSite, CompetencyLog, SharedDocumentItem } from '../types';
+import {
+  AuditEvent,
+  ClinicalSite,
+  CompetencyLog,
+  QuizAttempt,
+  QuizCategory,
+  QuizQuestion,
+  SharedDocumentItem,
+} from '../types';
 import {
   db,
   handleFirestoreError,
@@ -567,5 +575,198 @@ export async function removeFcmTokenFromCloud(uid: string, token: string): Promi
     await deleteDoc(doc(db, 'users', safeUid, 'fcmTokens', tokenId));
   } catch {
     // Non-fatal on sign-out
+  }
+}
+
+// ============================================================================
+// ARRT REGISTRY QUIZ — CLOUD PERSISTENCE (/quizQuestions & /quizAttempts)
+// ============================================================================
+
+const VALID_QUIZ_CATEGORIES = new Set<QuizCategory>([
+  'Patient Care',
+  'Safety',
+  'Image Production',
+  'Procedures',
+]);
+
+export async function loadQuizQuestionsFromCloud(): Promise<QuizQuestion[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'quizQuestions'), limit(300)));
+    const items: QuizQuestion[] = [];
+    snap.forEach((docSnap) => {
+      const raw = docSnap.data() as Record<string, unknown>;
+      const cat = String(raw.category || 'Patient Care') as QuizCategory;
+      const options = Array.isArray(raw.options) ? raw.options.map((o) => String(o)) : [];
+      if (options.length < 2) return;
+      items.push({
+        id: String(raw.id || docSnap.id),
+        questionNumber: typeof raw.questionNumber === 'number' ? raw.questionNumber : undefined,
+        category: VALID_QUIZ_CATEGORIES.has(cat) ? cat : 'Patient Care',
+        subcategory: String(raw.subcategory || 'General'),
+        question: String(raw.question || ''),
+        options,
+        correctAnswer: String(raw.correctAnswer || options[0]),
+        explanation: String(raw.explanation || ''),
+        active: raw.active !== false,
+        source:
+          raw.source === 'ARRT Baseline' ||
+          raw.source === 'Clinical Expansion' ||
+          raw.source === 'Admin Custom'
+            ? raw.source
+            : 'Admin Custom',
+        updatedBy: raw.updatedByName ? String(raw.updatedByName) : undefined,
+        updatedAt:
+          raw.updatedAt && typeof (raw.updatedAt as { toDate?: () => Date }).toDate === 'function'
+            ? (raw.updatedAt as { toDate: () => Date }).toDate().toISOString()
+            : undefined,
+      });
+    });
+    return items;
+  } catch (error) {
+    console.warn('Unable to load shared quizQuestions from Firestore; falling back to local bank.', error);
+    return [];
+  }
+}
+
+export async function saveQuizQuestionToCloud(
+  uid: string,
+  actorName: string,
+  q: QuizQuestion
+): Promise<void> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const questionId = sanitizeDocId(q.id, 64);
+  const path = `quizQuestions/${questionId}`;
+  const docRef = doc(db, 'quizQuestions', questionId);
+  const cleanOptions = q.options.map((opt) => clampString(opt, 600)).filter(Boolean).slice(0, 6);
+  const validCat: QuizCategory = VALID_QUIZ_CATEGORIES.has(q.category) ? q.category : 'Patient Care';
+  const validSource =
+    q.source === 'ARRT Baseline' || q.source === 'Clinical Expansion' || q.source === 'Admin Custom'
+      ? q.source
+      : 'Admin Custom';
+  const payload = stripUndefinedDeep({
+    id: questionId,
+    questionNumber:
+      typeof q.questionNumber === 'number' && Number.isInteger(q.questionNumber) && q.questionNumber >= 1
+        ? Math.min(10000, q.questionNumber)
+        : undefined,
+    category: validCat,
+    subcategory: clampString(q.subcategory, 120, 'General'),
+    question: clampString(q.question, 2000),
+    options: cleanOptions,
+    correctAnswer: clampString(q.correctAnswer, 600, cleanOptions[0] || ''),
+    explanation: clampString(q.explanation, 3000, 'Refer to ARRT clinical guidelines.'),
+    active: q.active !== false,
+    source: validSource,
+    updatedByUid: safeUid,
+    updatedByName: clampString(actorName, 120, 'Program Admin'),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      await updateDoc(docRef, payload);
+    } else {
+      await setDoc(docRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteQuizQuestionFromCloud(questionId: string): Promise<void> {
+  const safeId = sanitizeDocId(questionId, 64);
+  const path = `quizQuestions/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'quizQuestions', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function loadQuizAttemptsFromCloud(
+  uid: string,
+  isAdminAccount: boolean
+): Promise<QuizAttempt[]> {
+  const safeUid = sanitizeDocId(uid, 128);
+  try {
+    const qRef = isAdminAccount
+      ? query(collection(db, 'quizAttempts'), limit(500))
+      : query(collection(db, 'quizAttempts'), where('ownerUid', '==', safeUid), limit(200));
+    const snap = await getDocs(qRef);
+    const results: QuizAttempt[] = [];
+    snap.forEach((docSnap) => {
+      const raw = docSnap.data() as Record<string, unknown>;
+      const modeVal = String(raw.mode || 'Practice');
+      const mode: QuizAttempt['mode'] =
+        modeVal === 'Mock Exam' || modeVal === 'Domain Focus' ? modeVal : 'Practice';
+      const catFilterRaw = String(raw.categoryFilter || 'All');
+      const categoryFilter: QuizAttempt['categoryFilter'] =
+        catFilterRaw === 'All' || VALID_QUIZ_CATEGORIES.has(catFilterRaw as QuizCategory)
+          ? (catFilterRaw as QuizAttempt['categoryFilter'])
+          : 'All';
+      results.push({
+        id: String(raw.id || docSnap.id),
+        ownerUid: raw.ownerUid ? String(raw.ownerUid) : undefined,
+        studentId: String(raw.studentId || ''),
+        studentName: String(raw.studentName || 'Student'),
+        cohort: raw.cohort ? String(raw.cohort) : undefined,
+        mode,
+        categoryFilter,
+        totalQuestions: Number(raw.totalQuestions) || 0,
+        correctCount: Number(raw.correctCount) || 0,
+        scorePercent: Number(raw.scorePercent) || 0,
+        passed: Boolean(raw.passed),
+        durationSeconds: Number(raw.durationSeconds) || 0,
+        domainBreakdown: Array.isArray(raw.domainBreakdown)
+          ? (raw.domainBreakdown as QuizAttempt['domainBreakdown'])
+          : [],
+        answers: Array.isArray(raw.answers) ? (raw.answers as QuizAttempt['answers']) : [],
+        completedAt: String(raw.completedAt || new Date().toISOString()),
+      });
+    });
+    return results.sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+  } catch (error) {
+    console.warn('Unable to load quizAttempts from Firestore; falling back to local attempts.', error);
+    return [];
+  }
+}
+
+export async function saveQuizAttemptToCloud(uid: string, attempt: QuizAttempt): Promise<void> {
+  const safeUid = sanitizeDocId(uid, 128);
+  const attemptId = sanitizeDocId(attempt.id, 64);
+  const path = `quizAttempts/${attemptId}`;
+  const totalQuestions = Math.max(1, Math.min(200, Math.round(attempt.totalQuestions)));
+  const correctCount = Math.max(0, Math.min(totalQuestions, Math.round(attempt.correctCount)));
+  const scorePercent = Math.max(0, Math.min(100, Number(attempt.scorePercent.toFixed(1))));
+  const durationSeconds = Math.max(0, Math.min(86400, Math.round(attempt.durationSeconds)));
+
+  const payload = stripUndefinedDeep({
+    id: attemptId,
+    ownerUid: safeUid,
+    studentId: clampString(attempt.studentId, 64, safeUid),
+    studentName: clampString(attempt.studentName, 120, 'Student'),
+    cohort: attempt.cohort ? clampString(attempt.cohort, 80) : undefined,
+    mode: attempt.mode,
+    categoryFilter: attempt.categoryFilter,
+    totalQuestions,
+    correctCount,
+    scorePercent,
+    passed: Boolean(attempt.passed),
+    durationSeconds,
+    domainBreakdown: attempt.domainBreakdown.slice(0, 6),
+    answers: attempt.answers.slice(0, 200),
+    completedAt: clampString(attempt.completedAt, 64, new Date().toISOString()),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(doc(db, 'quizAttempts', attemptId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }

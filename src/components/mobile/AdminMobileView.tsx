@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
+  BarChart3,
   Bell,
+  BookOpen,
   Briefcase,
   Building2,
   Calendar,
@@ -50,6 +52,8 @@ import {
   PartnerJobPosting,
   ProctorInAppNotification,
   ProctorProfile,
+  QuizAttempt,
+  QuizQuestion,
   RemediationPlan,
   RolePermissionConfig,
   ScheduledEvaluationAlert,
@@ -86,6 +90,8 @@ import {
 } from '../AdminDashboardTilesPanel';
 import { AdminDirectoryManagementPanel } from '../AdminDirectoryManagementPanel';
 import { AdminLabReadinessCard } from '../AdminLabReadinessCard';
+import { AdminQuizManagerPanel } from '../AdminQuizManagerPanel';
+import { AdminQuizReportsPanel } from '../AdminQuizReportsPanel';
 import { AdminPdfReportsPanel } from '../AdminPdfReportsPanel';
 import { AdminRemediationDosimetryPanel } from '../AdminRemediationDosimetryPanel';
 import {
@@ -393,6 +399,10 @@ interface AdminMobileViewProps {
   onReplyNotification?: (notificationId: string, body: string) => void;
   onDeleteNotification?: (notificationId: string) => void;
   onSendNotification?: (payload: SendNotificationPayload) => void;
+  quizQuestions?: QuizQuestion[];
+  quizAttempts?: QuizAttempt[];
+  onSaveQuizQuestion?: (question: QuizQuestion, isNew: boolean) => void;
+  onDeleteQuizQuestion?: (questionId: string) => void;
 }
 
 const DEFAULT_SUB: Record<AdminMainTabId, string> = {
@@ -421,9 +431,11 @@ const MOBILE_SUBTABS: Record<
     { id: 'remediation', label: 'ALARA', icon: Radiation },
     { id: 'lab-gate', label: 'Lab Gate', icon: ShieldCheck },
     { id: 'incidents', label: 'Incidents', icon: ShieldAlert },
+    { id: 'quiz-reports', label: 'Quiz Reports', icon: BarChart3 },
   ],
   'app-config': [
     { id: 'sites', label: 'Sites', icon: Building2 },
+    { id: 'quiz-bank', label: 'Quiz Bank', icon: BookOpen },
     { id: 'notifications', label: 'Alerts', icon: Bell },
     { id: 'rules', label: 'Rules', icon: Sliders },
     { id: 'emails', label: 'Emails', icon: Mail },
@@ -545,6 +557,10 @@ export const AdminMobileView: React.FC<AdminMobileViewProps> = ({
   onReplyNotification,
   onDeleteNotification,
   onSendNotification,
+  quizQuestions = [],
+  quizAttempts = [],
+  onSaveQuizQuestion,
+  onDeleteQuizQuestion,
 }) => {
   const [mainTab, setMainTab] = useState<AdminMainTabId>('assignments');
   const [subTab, setSubTab] = useState<string>('schedule');
@@ -924,6 +940,14 @@ export const AdminMobileView: React.FC<AdminMobileViewProps> = ({
           />
         )}
 
+        {mainTab === 'student-review' && currentSub === 'quiz-reports' && (
+          <AdminQuizReportsPanel
+            attempts={quizAttempts}
+            questions={quizQuestions}
+            students={students}
+          />
+        )}
+
         {/* APP CONFIGURATION */}
         {mainTab === 'app-config' && currentSub === 'sites' && (
           <div className="space-y-4">
@@ -949,6 +973,15 @@ export const AdminMobileView: React.FC<AdminMobileViewProps> = ({
                 />
               )}
           </div>
+        )}
+
+        {mainTab === 'app-config' && currentSub === 'quiz-bank' && (
+          <AdminQuizManagerPanel
+            questions={quizQuestions}
+            adminName={adminName}
+            onSaveQuestion={(q, isNew) => onSaveQuizQuestion?.(q, isNew)}
+            onDeleteQuestion={(id) => onDeleteQuizQuestion?.(id)}
+          />
         )}
 
         {mainTab === 'app-config' && currentSub === 'notifications' && (
@@ -1058,6 +1091,8 @@ export const AdminMobileView: React.FC<AdminMobileViewProps> = ({
               auditLogs={auditLogs}
               incidentReports={incidentReports}
               cohortOutcomes={cohortOutcomes}
+              quizQuestions={quizQuestions}
+              quizAttempts={quizAttempts}
               onNavigateCategory={(m, s) => navigateCategory(m, s)}
             />
           </div>

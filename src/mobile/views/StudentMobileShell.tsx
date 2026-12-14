@@ -34,6 +34,7 @@ import {
   REPEAT_REASON_CATEGORIES,
 } from '../../data/clinicalData';
 import { SendNotificationPayload } from '../../components/PortalNotificationsPanel';
+import { StudentQuizPanel } from '../../components/StudentQuizPanel';
 import {
   ClinicalHourBankSummary,
   ClinicalSite,
@@ -49,6 +50,8 @@ import {
   PracticeCaseRole,
   ProctorInAppNotification,
   ProctorProfile,
+  QuizAttempt,
+  QuizQuestion,
   RadiologyExam,
   RepeatReasonCategory,
   ScheduleEvent,
@@ -69,6 +72,7 @@ export type StudentMobileTab = 'today' | 'cases' | 'progress' | 'inbox';
 type ProgressFilter = 'all' | 'verified' | 'pending' | 'needed';
 type WalletDrawerSection =
   | 'menu'
+  | 'quiz'
   | 'hours'
   | 'dosimetry'
   | 'wallet'
@@ -97,6 +101,9 @@ interface StudentMobileShellProps {
   sharedDocuments: SharedDocumentItem[];
   partnerJobs: PartnerJobPosting[];
   notifications: ProctorInAppNotification[];
+  quizQuestions?: QuizQuestion[];
+  quizAttempts?: QuizAttempt[];
+  onCompleteQuizAttempt?: (attempt: QuizAttempt) => void;
   studentStats: StudentStats;
   hourBank: ClinicalHourBankSummary;
   labClearedRegions: Record<string, boolean>;
@@ -175,6 +182,9 @@ export const StudentMobileShell: React.FC<StudentMobileShellProps> = ({
   sharedDocuments,
   partnerJobs,
   notifications,
+  quizQuestions = [],
+  quizAttempts = [],
+  onCompleteQuizAttempt,
   studentStats,
   hourBank,
   labClearedRegions,
@@ -1438,6 +1448,7 @@ export const StudentMobileShell: React.FC<StudentMobileShellProps> = ({
                 <div className="space-y-2">
                   {(
                     [
+                      { key: 'quiz', label: 'ARRT Registry Prep Quiz', sub: `${quizQuestions.filter((q) => q.active !== false).length} questions · Practice & Mock`, icon: BookOpen },
                       { key: 'hours', label: 'Clinical Hour Bank', sub: `${hourBank.verifiedHours.toFixed(1)} / ${hourBank.requiredSemesterHours} hrs`, icon: Clock },
                       { key: 'dosimetry', label: 'Radiation Dosimetry', sub: `${dosimetryReadings.length} badge readings`, icon: Radiation },
                       { key: 'wallet', label: 'Onboarding & BLS Wallet', sub: 'Upload cards/PDFs to Cloud Vault', icon: Award },
@@ -1485,6 +1496,17 @@ export const StudentMobileShell: React.FC<StudentMobileShellProps> = ({
                     </button>
                   )}
                 </div>
+              )}
+
+              {drawerSection === 'quiz' && (
+                <StudentQuizPanel
+                  currentUser={currentUser}
+                  cohort={currentUser.cohort}
+                  questions={quizQuestions}
+                  attempts={quizAttempts}
+                  onCompleteAttempt={(att) => onCompleteQuizAttempt?.(att)}
+                  compact
+                />
               )}
 
               {drawerSection === 'hours' && (

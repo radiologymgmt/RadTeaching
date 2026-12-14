@@ -313,6 +313,81 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidQuizOptions(options) {
+      return options is list
+        && options.size() >= 2
+        && options.size() <= 6
+        && isStringBetween(options[0], 1, 600)
+        && isStringBetween(options[1], 1, 600)
+        && (options.size() < 3 || isStringBetween(options[2], 1, 600))
+        && (options.size() < 4 || isStringBetween(options[3], 1, 600))
+        && (options.size() < 5 || isStringBetween(options[4], 1, 600))
+        && (options.size() < 6 || isStringBetween(options[5], 1, 600));
+    }
+
+    function isValidQuizQuestion(data, questionId) {
+      return data.keys().hasAll([
+          'id', 'category', 'subcategory', 'question', 'options',
+          'correctAnswer', 'explanation', 'active', 'updatedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'questionNumber', 'category', 'subcategory', 'question',
+          'options', 'correctAnswer', 'explanation', 'active', 'source',
+          'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.id == questionId
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && (!('questionNumber' in data) || (data.questionNumber is int && data.questionNumber >= 1 && data.questionNumber <= 10000))
+        && data.category in ['Patient Care', 'Safety', 'Image Production', 'Procedures']
+        && isStringBetween(data.subcategory, 1, 120)
+        && isStringBetween(data.question, 5, 2000)
+        && isValidQuizOptions(data.options)
+        && isStringBetween(data.correctAnswer, 1, 600)
+        && isStringBetween(data.explanation, 1, 3000)
+        && data.active is bool
+        && (!('source' in data) || data.source in ['ARRT Baseline', 'Clinical Expansion', 'Admin Custom'])
+        && isValidId(data.updatedByUid)
+        && isOptionalString(data, 'updatedByName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuizAttempt(data, attemptId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'studentId', 'studentName', 'mode', 'categoryFilter',
+          'totalQuestions', 'correctCount', 'scorePercent', 'passed',
+          'durationSeconds', 'domainBreakdown', 'answers', 'completedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'studentId', 'studentName', 'cohort', 'mode',
+          'categoryFilter', 'totalQuestions', 'correctCount', 'scorePercent',
+          'passed', 'durationSeconds', 'domainBreakdown', 'answers',
+          'completedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == attemptId
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && isValidId(data.ownerUid)
+        && isStringBetween(data.studentId, 1, 64)
+        && isStringBetween(data.studentName, 1, 120)
+        && isOptionalString(data, 'cohort', 80)
+        && data.mode in ['Practice', 'Mock Exam', 'Domain Focus']
+        && data.categoryFilter in ['All', 'Patient Care', 'Safety', 'Image Production', 'Procedures']
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200
+        && data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
+        && data.scorePercent is number && data.scorePercent >= 0 && data.scorePercent <= 100
+        && data.passed is bool
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
+        && data.domainBreakdown is list && data.domainBreakdown.size() <= 6
+        && data.answers is list && data.answers.size() <= 200
+        && isStringBetween(data.completedAt, 8, 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION 1: /users/{userId} & ISOLATED PII /users/{userId}/private/{docId}
     // =========================================================================
@@ -733,6 +808,96 @@ service cloud.firestore {
 
         allow delete: if isAdmin() && isValidId(workspaceId) && isValidId(moduleKey);
       }
+    }
+
+    // =========================================================================
+    // COLLECTION 9: /quizQuestions/{questionId} (ARRT REGISTRY QUESTION BANK)
+    // Assumed Data Model:
+    //   - id: string (required, immutable, matches questionId, <= 64 chars)
+    //   - questionNumber: int (optional, 1..10000)
+    //   - category: string (required, enum: Patient Care | Safety | Image Production | Procedures)
+    //   - subcategory: string (required, 1..120 chars)
+    //   - question: string (required, 5..2000 chars)
+    //   - options: list<string> (required, 2..6 items, each 1..600 chars)
+    //   - correctAnswer: string (required, 1..600 chars)
+    //   - explanation: string (required, 1..3000 chars)
+    //   - active: bool (required)
+    //   - source: string (optional, enum: ARRT Baseline | Clinical Expansion | Admin Custom)
+    //   - updatedByUid: string (required, valid ID, matches request.auth.uid)
+    //   - updatedByName: string (optional, <= 120 chars)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time on create/update)
+    // =========================================================================
+    match /quizQuestions/{questionId} {
+      allow get: if isVerified() && isValidId(questionId);
+      allow list: if isVerified();
+
+      allow create: if isAdmin()
+        && isValidId(questionId)
+        && isValidQuizQuestion(incoming(), questionId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(questionId)
+        && isValidQuizQuestion(incoming(), questionId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(questionId);
+    }
+
+    // =========================================================================
+    // COLLECTION 10: /quizAttempts/{attemptId} (ARRT QUIZ SUBMISSIONS)
+    // Assumed Data Model:
+    //   - id: string (required, immutable, matches attemptId, <= 64 chars)
+    //   - ownerUid: string (required, immutable, valid ID)
+    //   - studentId: string (required, 1..64 chars)
+    //   - studentName: string (required, 1..120 chars)
+    //   - cohort: string (optional, <= 80 chars)
+    //   - mode: string (required, enum: Practice | Mock Exam | Domain Focus)
+    //   - categoryFilter: string (required, enum: All | Patient Care | Safety | Image Production | Procedures)
+    //   - totalQuestions: int (required, 1..200)
+    //   - correctCount: int (required, 0..totalQuestions)
+    //   - scorePercent: number (required, 0..100)
+    //   - passed: bool (required)
+    //   - durationSeconds: int (required, 0..86400)
+    //   - domainBreakdown: list (required, size <= 6)
+    //   - answers: list (required, size <= 200)
+    //   - completedAt: string (required, 8..64 chars)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time on create/update)
+    // =========================================================================
+    match /quizAttempts/{attemptId} {
+      allow get: if isVerified() && isValidId(attemptId) && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerUid == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerified()
+        && isValidId(attemptId)
+        && isValidQuizAttempt(incoming(), attemptId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().ownerUid == request.auth.uid
+        );
+
+      allow update: if isAdmin()
+        && isValidId(attemptId)
+        && isValidQuizAttempt(incoming(), attemptId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(attemptId);
     }
   }
 }

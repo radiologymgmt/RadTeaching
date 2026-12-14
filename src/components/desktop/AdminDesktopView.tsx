@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  BookOpen,
   Briefcase,
   Building2,
   Calendar,
@@ -57,6 +58,8 @@ import {
   ProctorInAppNotification,
   ProctorProfile,
   ProgramHoliday,
+  QuizAttempt,
+  QuizQuestion,
   RemediationPlan,
   RolePermissionConfig,
   ScheduledEvaluationAlert,
@@ -92,6 +95,8 @@ import {
   AdminMainTabId,
 } from '../AdminDashboardTilesPanel';
 import { AdminHolidaysPanel } from '../AdminHolidaysPanel';
+import { AdminQuizManagerPanel } from '../AdminQuizManagerPanel';
+import { AdminQuizReportsPanel } from '../AdminQuizReportsPanel';
 import { AdminDirectoryManagementPanel } from '../AdminDirectoryManagementPanel';
 import {
   AdminUserCreationPanel,
@@ -439,6 +444,10 @@ interface AdminDesktopViewProps {
   onReplyNotification?: (notificationId: string, body: string) => void;
   onDeleteNotification?: (notificationId: string) => void;
   onSendNotification?: (payload: SendNotificationPayload) => void;
+  quizQuestions?: QuizQuestion[];
+  quizAttempts?: QuizAttempt[];
+  onSaveQuizQuestion?: (question: QuizQuestion, isNew: boolean) => void;
+  onDeleteQuizQuestion?: (questionId: string) => void;
 }
 
 const DEFAULT_SUBTAB_BY_MAIN: Record<AdminMainTabId, string> = {
@@ -467,11 +476,13 @@ const SUBTABS_BY_MAIN: Record<
     { id: 'remediation', label: 'Remediation & ALARA', icon: Radiation },
     { id: 'lab-gate', label: 'Lab Readiness Gate', icon: ShieldCheck },
     { id: 'incidents', label: 'Incident Reports', icon: ShieldAlert },
+    { id: 'quiz-reports', label: 'Quiz Results & Reports', icon: BarChart3 },
   ],
   'app-config': [
     { id: 'sites', label: 'Sites (Address & Geofence ft)', icon: Building2 },
     { id: 'user-creation', label: 'User Creation', icon: UserPlus },
     { id: 'holidays', label: 'Holidays', icon: CalendarOff },
+    { id: 'quiz-bank', label: 'ARRT Quiz Bank', icon: BookOpen },
     { id: 'notifications', label: 'Notifications Center', icon: Bell },
     { id: 'rules', label: 'Rules Creation', icon: Sliders },
     { id: 'emails', label: 'Email Templates', icon: Mail },
@@ -616,6 +627,10 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
   onReplyNotification,
   onDeleteNotification,
   onSendNotification,
+  quizQuestions = [],
+  quizAttempts = [],
+  onSaveQuizQuestion,
+  onDeleteQuizQuestion,
 }) => {
   const [showStudentLookup, setShowStudentLookup] = useState(false);
 
@@ -1270,6 +1285,14 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
         />
       )}
 
+      {mainTab === 'student-review' && currentSubTab === 'quiz-reports' && (
+        <AdminQuizReportsPanel
+          attempts={quizAttempts}
+          questions={quizQuestions}
+          students={students}
+        />
+      )}
+
       {/* ==================================================================== */}
       {/* MAIN TAB 3: APP CONFIGURATION                                        */}
       {/* ==================================================================== */}
@@ -1327,6 +1350,15 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
           onCreateHoliday={(payload) => onCreateHoliday?.(payload)}
           onToggleHoliday={(id) => onToggleHoliday?.(id)}
           onDeleteHoliday={(id) => onDeleteHoliday?.(id)}
+        />
+      )}
+
+      {mainTab === 'app-config' && currentSubTab === 'quiz-bank' && (
+        <AdminQuizManagerPanel
+          questions={quizQuestions}
+          adminName={adminName}
+          onSaveQuestion={(q, isNew) => onSaveQuizQuestion?.(q, isNew)}
+          onDeleteQuestion={(id) => onDeleteQuizQuestion?.(id)}
         />
       )}
 
@@ -1434,6 +1466,8 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
             incidentReports={incidentReports}
             cohortOutcomes={cohortOutcomes}
             programHolidays={programHolidays}
+            quizQuestions={quizQuestions}
+            quizAttempts={quizAttempts}
             onNavigateCategory={navigateCategory}
           />
 

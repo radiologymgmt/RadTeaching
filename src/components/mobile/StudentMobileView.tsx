@@ -44,6 +44,8 @@ import {
   PracticeCaseRole,
   ProctorInAppNotification,
   ProctorProfile,
+  QuizAttempt,
+  QuizQuestion,
   RadiologyExam,
   ScheduleEvent,
   SharedDocumentItem,
@@ -74,9 +76,11 @@ import { StudentExamCaseForm } from '../StudentExamCaseForm';
 import { StudentGeofenceCard } from '../StudentGeofenceCard';
 import { StudentOnboardingWalletPanel } from '../StudentOnboardingWalletPanel';
 import { StudentPracticeCasePanel } from '../StudentPracticeCasePanel';
+import { StudentQuizPanel } from '../StudentQuizPanel';
 import { StudentWishlistAccordion } from '../StudentWishlistPanel';
 
 type StudentMoreModuleKey =
+  | 'quiz'
   | 'dosimetry'
   | 'onboarding'
   | 'certifications'
@@ -210,6 +214,9 @@ interface StudentMobileViewProps {
   }) => void;
   partnerJobs?: PartnerJobPosting[];
   onExpressJobInterest?: (jobId: string, studentId: string) => void;
+  quizQuestions?: QuizQuestion[];
+  quizAttempts?: QuizAttempt[];
+  onCompleteQuizAttempt?: (attempt: QuizAttempt) => void;
 }
 
 export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
@@ -272,6 +279,9 @@ export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
   onSubmitCustomForm,
   partnerJobs = [],
   onExpressJobInterest,
+  quizQuestions = [],
+  quizAttempts = [],
+  onCompleteQuizAttempt,
 }) => {
   const [certSiteLocal, setCertSiteLocal] = useState(
     form.certSiteId || assignedSite?.id || clinicalSites[0]?.id || 'SITE-NYU'
@@ -351,11 +361,13 @@ export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
     );
   }).length;
 
-  const normalizedTab: 'schedule' | 'cases' | 'progress' | 'more' | 'notifications' =
+  const normalizedTab: 'schedule' | 'cases' | 'progress' | 'quiz' | 'more' | 'notifications' =
     activeTab === 'cases' || activeTab === 'submit' || activeTab === 'practice'
       ? 'cases'
       : activeTab === 'progress'
       ? 'progress'
+      : activeTab === 'quiz'
+      ? 'quiz'
       : activeTab === 'more' ||
         activeTab === 'dosimetry' ||
         activeTab === 'onboarding' ||
@@ -391,6 +403,10 @@ export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
   ];
 
   const moreModuleOptions: Array<{ id: StudentMoreModuleKey; label: string }> = [
+    {
+      id: 'quiz',
+      label: `ARRT Registry Prep Quiz (${quizQuestions.filter((q) => q.active !== false).length} Questions)`,
+    },
     ...(activeAssignedSurveys.length > 0
       ? [
           {
@@ -1011,6 +1027,18 @@ export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
             onReplyNotification={onReplyNotification}
             onDeleteNotification={onDeleteNotification}
             onSendNotification={onSendNotification}
+          />
+        )}
+
+        {(normalizedTab === 'quiz' ||
+          (normalizedTab === 'more' && selectedMoreModule === 'quiz')) && (
+          <StudentQuizPanel
+            currentUser={currentUser}
+            cohort={currentUser.cohort}
+            questions={quizQuestions}
+            attempts={quizAttempts}
+            onCompleteAttempt={(att) => onCompleteQuizAttempt?.(att)}
+            compact
           />
         )}
       </div>

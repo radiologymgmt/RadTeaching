@@ -875,3 +875,59 @@ export type PartnerJobPosting = {
   summary: string;
   applicantIds: string[];
 };
+
+// ============================================================================
+// ARRT REGISTRY PREP QUIZ & ADMIN ANALYTICS
+// ============================================================================
+
+export type QuizCategory = 'Patient Care' | 'Safety' | 'Image Production' | 'Procedures';
+
+export type QuizQuestionSource = 'ARRT Baseline' | 'Clinical Expansion' | 'Admin Custom';
+
+export type QuizQuestion = {
+  id: string;
+  questionNumber?: number;
+  category: QuizCategory;
+  subcategory: string;
+  question: string;
+  options: string[];
+  correctAnswer: string;
+  explanation: string;
+  active: boolean;
+  source?: QuizQuestionSource;
+  updatedAt?: string;
+  updatedBy?: string;
+};
+
+export type QuizDomainScore = {
+  category: QuizCategory;
+  correct: number;
+  total: number;
+  percentage: number;
+};
+
+export type QuizAttemptAnswer = {
+  questionId: string;
+  category: QuizCategory;
+  selectedAnswer: string;
+  correctAnswer: string;
+  isCorrect: boolean;
+};
+
+export type QuizAttempt = {
+  id: string;
+  ownerUid?: string;
+  studentId: string;
+  studentName: string;
+  cohort?: string;
+  mode: 'Practice' | 'Mock Exam' | 'Domain Focus';
+  categoryFilter: 'All' | QuizCategory;
+  totalQuestions: number;
+  correctCount: number;
+  scorePercent: number;
+  passed: boolean;
+  durationSeconds: number;
+  domainBreakdown: QuizDomainScore[];
+  answers: QuizAttemptAnswer[];
+  completedAt: string;
+};

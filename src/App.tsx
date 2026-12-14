@@ -75,8 +75,11 @@ import {
   RADIOLOGY_EXAMS,
   STUDENTS_DIRECTORY,
 } from './data/clinicalData';
+import { INITIAL_ARRT_QUIZ_QUESTIONS } from './data/arrtQuizQuestions';
 import {
   AdminUserProfile,
+  QuizAttempt,
+  QuizQuestion,
   AuditEvent,
   CertRecord,
   ClinicalAppRule,
@@ -156,9 +159,14 @@ import {
 import { auth, googleProvider } from './lib/firebase';
 import {
   appendAuditEventToCloud,
+  deleteQuizQuestionFromCloud,
   ensureCloudUserAccount,
   loadCloudClinicalDocuments,
+  loadQuizAttemptsFromCloud,
+  loadQuizQuestionsFromCloud,
   loadWorkspaceModules,
+  saveQuizAttemptToCloud,
+  saveQuizQuestionToCloud,
   saveWorkspaceModule,
   syncCompetencyLogToCloud,
   uploadClinicalDocumentToCloud,
@@ -309,6 +317,11 @@ export default function App() {
   const [programHolidays, setProgramHolidays] = useState<ProgramHoliday[]>(
     DEFAULT_NATIONAL_HOLIDAYS
   );
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>(
+    INITIAL_ARRT_QUIZ_QUESTIONS
+  );
+  const [quizAttempts, setQuizAttempts] = useState<QuizAttempt[]>([]);
+  const [deletedBaselineQuizIds, setDeletedBaselineQuizIds] = useState<string[]>([]);
   const [rolePermissions, setRolePermissions] = useState<RolePermissionConfig[]>(
     INITIAL_ROLE_PERMISSIONS
   );
@@ -563,6 +576,7 @@ export default function App() {
               scheduledEvalAlerts?: ScheduledEvaluationAlert[];
               clinicalRules?: ClinicalAppRule[];
               programHolidays?: ProgramHoliday[];
+              deletedBaselineQuizIds?: string[];
               rolePermissions?: RolePermissionConfig[];
               customForms?: CustomClinicalForm[];
               customFormSubmissions?: CustomFormSubmission[];
@@ -578,6 +592,37 @@ export default function App() {
         }
         if (configMod?.clinicalRules) setClinicalRules(configMod.clinicalRules);
         if (configMod?.programHolidays) setProgramHolidays(configMod.programHolidays);
+        const deletedQuizSet = new Set<string>(configMod?.deletedBaselineQuizIds || []);
+        if (configMod?.deletedBaselineQuizIds) {
+          setDeletedBaselineQuizIds(configMod.deletedBaselineQuizIds);
+        }
+
+        // Load shared ARRT Quiz question bank and student quiz attempts from Firestore
+        try {
+          const [cloudQuizQs, cloudAttempts] = await Promise.all([
+            loadQuizQuestionsFromCloud(),
+            loadQuizAttemptsFromCloud(user.uid, adminFlag),
+          ]);
+          if (active) {
+            const qMap = new Map<string, QuizQuestion>();
+            INITIAL_ARRT_QUIZ_QUESTIONS.forEach((q) => {
+              if (!deletedQuizSet.has(q.id)) qMap.set(q.id, q);
+            });
+            cloudQuizQs.forEach((q) => {
+              if (!deletedQuizSet.has(q.id)) qMap.set(q.id, q);
+            });
+            setQuizQuestions(
+              Array.from(qMap.values()).sort(
+                (a, b) => (a.questionNumber ?? 9999) - (b.questionNumber ?? 9999)
+              )
+            );
+            if (cloudAttempts.length > 0) {
+              setQuizAttempts(cloudAttempts);
+            }
+          }
+        } catch (quizErr) {
+          console.warn('Quiz Firestore hydration warning:', quizErr);
+        }
         if (configMod?.rolePermissions) setRolePermissions(configMod.rolePermissions);
         if (configMod?.customForms) setCustomForms(configMod.customForms);
         if (configMod?.customFormSubmissions) {
@@ -687,6 +732,7 @@ export default function App() {
         scheduledEvalAlerts,
         clinicalRules,
         programHolidays,
+        deletedBaselineQuizIds,
         rolePermissions,
         customForms,
         customFormSubmissions,
@@ -749,6 +795,7 @@ export default function App() {
     scheduledEvalAlerts,
     clinicalRules,
     programHolidays,
+    deletedBaselineQuizIds,
     rolePermissions,
     customForms,
     customFormSubmissions,
@@ -2958,6 +3005,90 @@ export default function App() {
       'Removed custom holiday / day off.'
     );
     triggerToast(`Removed "${target.name}" from holidays.`);
+  };
+
+  // ARRT Registry Quiz: Student submission & Admin add/edit/delete
+  const handleCompleteQuizAttempt = (attempt: QuizAttempt) => {
+    if (!currentUser) return;
+    const enrichedAttempt: QuizAttempt = {
+      ...attempt,
+      ownerUid: firebaseUser?.uid || attempt.ownerUid,
+      cohort:
+        attempt.cohort ||
+        students.find((s) => s.id === currentUser.id)?.cohort ||
+        'Class of 2026',
+    };
+    setQuizAttempts((prev) => [enrichedAttempt, ...prev]);
+    if (firebaseUser) {
+      void saveQuizAttemptToCloud(firebaseUser.uid, enrichedAttempt).catch((err) => {
+        console.error('Failed to persist quiz attempt to Firestore:', err);
+      });
+    }
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'QUIZ_COMPLETED',
+      `${enrichedAttempt.mode} (${enrichedAttempt.categoryFilter})`,
+      `Scored ${enrichedAttempt.scorePercent}% (${enrichedAttempt.correctCount}/${enrichedAttempt.totalQuestions}) — ${enrichedAttempt.passed ? 'Pass' : 'Needs Review'}.`
+    );
+    triggerToast(
+      `Quiz submitted: ${enrichedAttempt.scorePercent}% (${enrichedAttempt.correctCount}/${enrichedAttempt.totalQuestions}).`
+    );
+  };
+
+  const handleSaveQuizQuestion = (question: QuizQuestion, isNew: boolean) => {
+    if (!currentUser) return;
+    setQuizQuestions((prev) => {
+      const exists = prev.some((q) => q.id === question.id);
+      if (exists) {
+        return prev.map((q) => (q.id === question.id ? question : q));
+      }
+      return [...prev, question];
+    });
+    if (firebaseUser) {
+      void saveQuizQuestionToCloud(firebaseUser.uid, currentUser.name, question).catch((err) => {
+        console.error('Failed to persist quiz question to Firestore:', err);
+      });
+    }
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      isNew ? 'QUIZ_QUESTION_ADDED' : 'QUIZ_QUESTION_UPDATED',
+      `${question.id} (${question.category})`,
+      question.question.slice(0, 120)
+    );
+    triggerToast(isNew ? 'Quiz question added and synced.' : 'Quiz question updated and synced.');
+  };
+
+  const handleDeleteQuizQuestion = (questionId: string) => {
+    if (!currentUser) return;
+    const target = quizQuestions.find((q) => q.id === questionId);
+    if (!target) return;
+    const isBaseline = INITIAL_ARRT_QUIZ_QUESTIONS.some((q) => q.id === questionId);
+    setQuizQuestions((prev) => prev.filter((q) => q.id !== questionId));
+    if (isBaseline) {
+      setDeletedBaselineQuizIds((prev) => (prev.includes(questionId) ? prev : [...prev, questionId]));
+      if (firebaseUser) {
+        void saveQuizQuestionToCloud(firebaseUser.uid, currentUser.name, {
+          ...target,
+          active: false,
+        }).catch((err) => {
+          console.error('Failed to archive deleted baseline question:', err);
+        });
+      }
+    } else if (firebaseUser) {
+      void deleteQuizQuestionFromCloud(questionId).catch((err) => {
+        console.error('Failed to delete custom quiz question:', err);
+      });
+    }
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'QUIZ_QUESTION_DELETED',
+      `${target.id} (${target.category})`,
+      `Removed question from active bank.`
+    );
+    triggerToast(`Removed quiz question ${target.id}.`);
   };
 
   // Admin: Assign / Reassign Student to Clinical Site, Lead Proctor & Rotation Date Range
@@ -5712,6 +5843,9 @@ export default function App() {
           onSubmitCustomForm={handleSubmitCustomForm}
           partnerJobs={partnerJobs}
           onExpressJobInterest={handleExpressJobInterest}
+          quizQuestions={quizQuestions}
+          quizAttempts={quizAttempts}
+          onCompleteQuizAttempt={handleCompleteQuizAttempt}
         />
       )}
 
@@ -5870,6 +6004,10 @@ export default function App() {
           onReplyNotification={handleReplyNotification}
           onDeleteNotification={handleDeleteNotification}
           onSendNotification={handleSendNotification}
+          quizQuestions={quizQuestions}
+          quizAttempts={quizAttempts}
+          onSaveQuizQuestion={handleSaveQuizQuestion}
+          onDeleteQuizQuestion={handleDeleteQuizQuestion}
         />
       )}
     </div>
@@ -6123,6 +6261,9 @@ export default function App() {
             onSubmitCustomForm={handleSubmitCustomForm}
             partnerJobs={partnerJobs}
             onExpressJobInterest={handleExpressJobInterest}
+            quizQuestions={quizQuestions}
+            quizAttempts={quizAttempts}
+            onCompleteQuizAttempt={handleCompleteQuizAttempt}
           />
         )}
 
@@ -6304,6 +6445,10 @@ export default function App() {
             onReplyNotification={handleReplyNotification}
             onDeleteNotification={handleDeleteNotification}
             onSendNotification={handleSendNotification}
+            quizQuestions={quizQuestions}
+            quizAttempts={quizAttempts}
+            onSaveQuizQuestion={handleSaveQuizQuestion}
+            onDeleteQuizQuestion={handleDeleteQuizQuestion}
           />
         )}
       </main>

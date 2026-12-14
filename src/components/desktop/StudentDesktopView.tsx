@@ -44,6 +44,8 @@ import {
   PracticeCaseRole,
   ProctorInAppNotification,
   ProctorProfile,
+  QuizAttempt,
+  QuizQuestion,
   RadiologyExam,
   ScheduleEvent,
   SharedDocumentItem,
@@ -74,6 +76,7 @@ import { StudentExamCaseForm } from '../StudentExamCaseForm';
 import { StudentGeofenceCard } from '../StudentGeofenceCard';
 import { StudentOnboardingWalletPanel } from '../StudentOnboardingWalletPanel';
 import { StudentPracticeCasePanel } from '../StudentPracticeCasePanel';
+import { StudentQuizPanel } from '../StudentQuizPanel';
 import { StudentWishlistAccordion } from '../StudentWishlistPanel';
 
 type StudentMoreModuleKey =
@@ -210,6 +213,9 @@ interface StudentDesktopViewProps {
   }) => void;
   partnerJobs?: PartnerJobPosting[];
   onExpressJobInterest?: (jobId: string, studentId: string) => void;
+  quizQuestions?: QuizQuestion[];
+  quizAttempts?: QuizAttempt[];
+  onCompleteQuizAttempt?: (attempt: QuizAttempt) => void;
 }
 
 export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
@@ -272,6 +278,9 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
   onSubmitCustomForm,
   partnerJobs = [],
   onExpressJobInterest,
+  quizQuestions = [],
+  quizAttempts = [],
+  onCompleteQuizAttempt,
 }) => {
   const [certSiteLocal, setCertSiteLocal] = useState(
     form.certSiteId || assignedSite?.id || clinicalSites[0]?.id || 'SITE-NYU'
@@ -351,11 +360,13 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
     );
   }).length;
 
-  const normalizedTab: 'schedule' | 'cases' | 'progress' | 'more' | 'notifications' =
+  const normalizedTab: 'schedule' | 'cases' | 'progress' | 'quiz' | 'more' | 'notifications' =
     activeTab === 'cases' || activeTab === 'submit' || activeTab === 'practice'
       ? 'cases'
       : activeTab === 'progress'
       ? 'progress'
+      : activeTab === 'quiz'
+      ? 'quiz'
       : activeTab === 'more' ||
         activeTab === 'dosimetry' ||
         activeTab === 'onboarding' ||
@@ -429,11 +440,17 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
       {/* TOP KPI TILE BAR + NAVIGATION TABS ON DESKTOP */}
       <div className="space-y-3">
         {/* Desktop Top Navigation Tab Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {[
             { id: 'schedule', label: 'Schedule', sub: 'Check-In & Shifts', icon: Calendar },
             { id: 'cases', label: 'Cases', sub: 'Comps & Practice', icon: Plus },
             { id: 'progress', label: 'Progress', sub: 'ARRT & Logs', icon: Activity },
+            {
+              id: 'quiz',
+              label: 'ARRT Quiz',
+              sub: `${quizQuestions.filter((q) => q.active !== false).length} Questions`,
+              icon: BookOpen,
+            },
             { id: 'more', label: 'More Modules', sub: 'Dropdown Modules', icon: Layers },
             {
               id: 'notifications',
@@ -1213,6 +1230,19 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB 4: ARRT REGISTRY PREP QUIZ                                       */}
+      {/* ==================================================================== */}
+      {normalizedTab === 'quiz' && (
+        <StudentQuizPanel
+          currentUser={currentUser}
+          cohort={currentUser.cohort}
+          questions={quizQuestions}
+          attempts={quizAttempts}
+          onCompleteAttempt={(att) => onCompleteQuizAttempt?.(att)}
+        />
       )}
 
       {/* ==================================================================== */}

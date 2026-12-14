@@ -36,13 +36,17 @@ import {
   RADIOLOGY_EXAMS,
   STUDENTS_DIRECTORY,
 } from '../data/clinicalData';
+import { INITIAL_ARRT_QUIZ_QUESTIONS } from '../data/arrtQuizQuestions';
 import {
   appendAuditEventToCloud,
   ensureCloudUserAccount,
   loadCloudClinicalDocuments,
+  loadQuizAttemptsFromCloud,
+  loadQuizQuestionsFromCloud,
   loadWorkspaceModules,
   registerFcmTokenToCloud,
   removeFcmTokenFromCloud,
+  saveQuizAttemptToCloud,
   saveWorkspaceModule,
   syncCompetencyLogToCloud,
   uploadClinicalDocumentToCloud,
@@ -63,6 +67,8 @@ import {
   PartnerJobPosting,
   PracticeCaseEntry,
   PracticeCaseRole,
+  QuizAttempt,
+  QuizQuestion,
   ProctorInAppNotification,
   ProctorProfile,
   ProgramHoliday,
@@ -220,6 +226,8 @@ export const MobileApp: React.FC = () => {
   const [programHolidays, setProgramHolidays] = useState<ProgramHoliday[]>(
     DEFAULT_NATIONAL_HOLIDAYS
   );
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>(INITIAL_ARRT_QUIZ_QUESTIONS);
+  const [quizAttempts, setQuizAttempts] = useState<QuizAttempt[]>([]);
 
   const showToast = (msg: string, tone: 'info' | 'error' = 'info') => {
     setToast({ msg, tone });
@@ -335,12 +343,38 @@ export const MobileApp: React.FC = () => {
               scheduledEvalAlerts?: ScheduledEvaluationAlert[];
               partnerJobs?: PartnerJobPosting[];
               programHolidays?: ProgramHoliday[];
+              deletedBaselineQuizIds?: string[];
             }
           | undefined;
         if (configMod?.sharedDocuments) setSharedDocuments(configMod.sharedDocuments);
         if (configMod?.scheduledEvalAlerts) setScheduledEvalAlerts(configMod.scheduledEvalAlerts);
         if (configMod?.partnerJobs) setPartnerJobs(configMod.partnerJobs);
         if (configMod?.programHolidays) setProgramHolidays(configMod.programHolidays);
+
+        try {
+          const deletedQuizSet = new Set<string>(configMod?.deletedBaselineQuizIds || []);
+          const [cloudQuizQs, cloudAttempts] = await Promise.all([
+            loadQuizQuestionsFromCloud(),
+            loadQuizAttemptsFromCloud(user.uid, adminFlag),
+          ]);
+          if (active) {
+            const qMap = new Map<string, QuizQuestion>();
+            INITIAL_ARRT_QUIZ_QUESTIONS.forEach((q) => {
+              if (!deletedQuizSet.has(q.id)) qMap.set(q.id, q);
+            });
+            cloudQuizQs.forEach((q) => {
+              if (!deletedQuizSet.has(q.id)) qMap.set(q.id, q);
+            });
+            setQuizQuestions(
+              Array.from(qMap.values()).sort(
+                (a, b) => (a.questionNumber ?? 9999) - (b.questionNumber ?? 9999)
+              )
+            );
+            if (cloudAttempts.length > 0) setQuizAttempts(cloudAttempts);
+          }
+        } catch {
+          // Offline or fallback to local question bank
+        }
 
         const notifMod = modules.notifications as
           | { proctorInAppAlerts?: ProctorInAppNotification[]; auditLogs?: AuditEvent[] }
@@ -1171,6 +1205,27 @@ export const MobileApp: React.FC = () => {
           sharedDocuments={sharedDocuments}
           partnerJobs={partnerJobs}
           notifications={notifications}
+          quizQuestions={quizQuestions}
+          quizAttempts={quizAttempts}
+          onCompleteQuizAttempt={(attempt) => {
+            const enriched: QuizAttempt = {
+              ...attempt,
+              ownerUid: firebaseUser?.uid || attempt.ownerUid,
+              cohort: currentUser.cohort || 'Class of 2026',
+            };
+            setQuizAttempts((prev) => [enriched, ...prev]);
+            if (firebaseUser) {
+              void saveQuizAttemptToCloud(firebaseUser.uid, enriched).catch(() => {});
+            }
+            appendAudit(
+              currentUser.name,
+              currentUser.role,
+              'QUIZ_COMPLETED',
+              `${enriched.mode} (${enriched.categoryFilter})`,
+              `Scored ${enriched.scorePercent}% (${enriched.correctCount}/${enriched.totalQuestions}).`
+            );
+            showToast(`Quiz saved: ${enriched.scorePercent}%`);
+          }}
           studentStats={studentStats}
           hourBank={hourBank}
           labClearedRegions={labClearedRegions}
