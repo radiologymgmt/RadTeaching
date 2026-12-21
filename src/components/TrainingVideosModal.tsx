@@ -19,7 +19,6 @@ export interface WalkthroughVideoItem {
   subtitle: string;
   voiceLabel: string;
   mp4Url: string;
-  vttUrl: string;
   posterUrl: string;
   highlights: string[];
 }
@@ -30,9 +29,8 @@ export const WALKTHROUGH_VIDEOS: WalkthroughVideoItem[] = [
     role: 'Student',
     title: 'Student Clinical Portal Walkthrough',
     subtitle: 'GPS Check-In, Competency Logging, QR Fast-Pass, Progress & 120-Question ARRT Quiz',
-    voiceLabel: 'Narrated HD 720p · Closed Captions',
+    voiceLabel: 'Narrated HD 720p',
     mp4Url: '/videos/radteaching-student-walkthrough.mp4',
-    vttUrl: '/videos/radteaching-student-walkthrough.vtt',
     posterUrl: '/videos/radteaching-student-walkthrough-poster.png',
     highlights: [
       'Schedule, Clinical Hour Bank & GPS Geofence Shift Check-In',
@@ -48,9 +46,8 @@ export const WALKTHROUGH_VIDEOS: WalkthroughVideoItem[] = [
     role: 'Proctor',
     title: 'Proctor & Clinical Preceptor Walkthrough',
     subtitle: 'Shift Verification, Competency Sign-Off, Evaluations, Site Schedule & 1-to-1 Alerts',
-    voiceLabel: 'Narrated HD 720p · Closed Captions',
+    voiceLabel: 'Narrated HD 720p',
     mp4Url: '/videos/radteaching-proctor-walkthrough.mp4',
-    vttUrl: '/videos/radteaching-proctor-walkthrough.vtt',
     posterUrl: '/videos/radteaching-proctor-walkthrough-poster.png',
     highlights: [
       'Daily Shifts, GPS Flags & 1-Tap Batch Verification',
@@ -66,9 +63,8 @@ export const WALKTHROUGH_VIDEOS: WalkthroughVideoItem[] = [
     role: 'Admin',
     title: 'Program Admin & Coordinator Walkthrough',
     subtitle: 'Scheduling, ARRT Quiz Reports, Level Dashboards, Sites, Users, Holidays & Governance',
-    voiceLabel: 'Narrated HD 720p · Closed Captions',
+    voiceLabel: 'Narrated HD 720p',
     mp4Url: '/videos/radteaching-admin-walkthrough.mp4',
-    vttUrl: '/videos/radteaching-admin-walkthrough.vtt',
     posterUrl: '/videos/radteaching-admin-walkthrough-poster.png',
     highlights: [
       'Projected Rotation Schedule, 4:1 Ratio Alerts & Auto-Scheduler',
@@ -158,7 +154,7 @@ export const TrainingVideosModal: React.FC<TrainingVideosModalProps> = ({
                 RadTeaching Training &amp; Walkthrough Videos
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Guided HD tutorials with closed captions for your clinical portal
+                Guided narrated HD tutorials for your clinical portal
               </p>
             </div>
           </div>
@@ -198,7 +194,7 @@ export const TrainingVideosModal: React.FC<TrainingVideosModalProps> = ({
             </div>
           )}
 
-          {/* Native HTML5 Video Player (lazy metadata preload + poster + default WebVTT CC) */}
+          {/* Native HTML5 Video Player (lazy metadata preload + poster) */}
           <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-sky-500/30 bg-slate-950 shadow-inner">
             <video
               key={activeVideo.id}
@@ -209,13 +205,6 @@ export const TrainingVideosModal: React.FC<TrainingVideosModalProps> = ({
               className="w-full aspect-video block bg-slate-950"
             >
               <source src={activeVideo.mp4Url} type="video/mp4" />
-              <track
-                kind="captions"
-                src={activeVideo.vttUrl}
-                srcLang="en"
-                label="English"
-                default
-              />
               Your browser does not support HTML5 video playback.
             </video>
           </div>
@@ -271,7 +260,7 @@ export const AdminWalkthroughVideosSection: React.FC = () => {
             Narrated HD Walkthrough Videos (Admin, Proctor &amp; Student)
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Watch or share role-specific HD training videos with built-in English closed captions.
+            Watch or share role-specific narrated HD training videos.
           </p>
         </div>
 
@@ -307,13 +296,6 @@ export const AdminWalkthroughVideosSection: React.FC = () => {
             className="w-full aspect-video block bg-slate-950"
           >
             <source src={activeVideo.mp4Url} type="video/mp4" />
-            <track
-              kind="captions"
-              src={activeVideo.vttUrl}
-              srcLang="en"
-              label="English"
-              default
-            />
           </video>
         </div>
 
@@ -347,13 +329,6 @@ export const AdminWalkthroughVideosSection: React.FC = () => {
             >
               <Download className="w-3.5 h-3.5" />
               Download {activeVideo.role} MP4
-            </a>
-            <a
-              href={activeVideo.vttUrl}
-              download
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-xs font-bold text-slate-700 dark:text-sky-200 inline-flex items-center gap-1.5"
-            >
-              Captions (.vtt)
             </a>
           </div>
         </div>
