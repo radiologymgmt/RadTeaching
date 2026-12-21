@@ -19,3 +19,6 @@ ios/DerivedData/
 *.p8
 *.p12
 *.mobileprovision
+tools/demo-video/output/
+tools/demo-video/node_modules/
+tools/demo-video/.env

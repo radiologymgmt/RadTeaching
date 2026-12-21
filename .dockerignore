@@ -11,3 +11,4 @@ ios
 *.keystore
 firestore.rules.test.ts
 public/assets/aistudio
+tools

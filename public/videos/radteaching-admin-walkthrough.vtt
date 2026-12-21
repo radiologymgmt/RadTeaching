@@ -1,0 +1,133 @@
+WEBVTT
+
+00:00:05.633 --> 00:00:09.157
+Welcome to the RadTeaching Program Administrator walkthrough.
+
+00:00:09.157 --> 00:00:13.491
+In this guide, we will tour clinical scheduling and ratio alerts, ARRT quiz
+
+00:00:13.491 --> 00:00:17.997
+readiness reports, multi-level dashboards, site and user provisioning, holiday
+
+00:00:17.997 --> 00:00:20.713
+exclusions, and the built-in training handbook.
+
+00:00:21.319 --> 00:00:25.640
+Starting in Assignments, the Schedule calendar projects every active student
+
+00:00:25.640 --> 00:00:30.245
+rotation across all clinical sites while automatically skipping national holidays
+
+00:00:30.245 --> 00:00:31.496
+and archived students.
+
+00:00:31.496 --> 00:00:36.215
+Any shift exceeding the four-to-one supervision ratio or missing a proctor triggers
+
+00:00:36.215 --> 00:00:40.763
+a banner at the top with one-click proctor assignment, alongside the Fair Cohort
+
+00:00:40.763 --> 00:00:42.639
+Auto-Scheduler and Ad-Hoc Shifts.
+
+00:00:43.446 --> 00:00:49.171
+Under Student Review, you can audit competencies, GPS attendance flags, evaluations,
+
+00:00:49.171 --> 00:00:51.897
+ALARA remediation, and incident reports.
+
+00:00:51.897 --> 00:00:57.145
+Open Quiz Results and Reports to inspect cohort accuracy across all four ARRT
+
+00:00:57.145 --> 00:01:02.733
+domains, identify the most missed questions for didactic review, expand individual
+
+00:01:02.733 --> 00:01:06.686
+student attempts, and export CSV or printable PDF reports.
+
+00:01:07.403 --> 00:01:13.756
+Click the Dashboard tab directly beside App Configuration for executive oversight.
+
+00:01:13.756 --> 00:01:20.264
+Filter every KPI tile by All, Cohort, Site, or Student—and narrow tiles by module or
+
+00:01:20.264 --> 00:01:21.194
+Alerts Only.
+
+00:01:21.194 --> 00:01:27.702
+From the Dashboard sub-tabs, you also run PDF packets, verify NYS DOH, ARRT, and BLS
+
+00:01:27.702 --> 00:01:33.978
+credentials, manage site contracts, and track JRCERT outcomes and the partner job
+
+00:01:33.978 --> 00:01:34.443
+board.
+
+00:01:35.152 --> 00:01:37.229
+Now open App Configuration.
+
+00:01:37.229 --> 00:01:43.074
+Under Sites, add or edit clinical affiliates with discrete Facility Type and
+
+00:01:43.074 --> 00:01:49.073
+Available Modality selections, exact street address, student capacity, and GPS
+
+00:01:49.073 --> 00:01:55.072
+geofence radius in feet—plus generate slot availability request links for site
+
+00:01:55.072 --> 00:01:56.072
+coordinators.
+
+00:01:56.784 --> 00:02:02.206
+Use User Creation to add, edit, archive as historical, or remove Students—including
+
+00:02:02.206 --> 00:02:07.367
+Student ID, phone, address, and site or pending placement—along with multi-site
+
+00:02:07.367 --> 00:02:11.940
+Proctors, Admins, Clinical Instructors, and covering Site Staff Techs.
+
+00:02:11.940 --> 00:02:17.231
+Next door in Holidays, US National Holidays are auto-excluded by default, and the
+
+00:02:17.231 --> 00:02:20.824
+Holiday Builder lets you add custom breaks or days off.
+
+00:02:21.537 --> 00:02:26.881
+Open ARRT Quiz Bank to search, add, edit, or archive questions across Patient Care,
+
+00:02:26.881 --> 00:02:31.453
+Safety, Image Production, and Procedures—syncing live to every student.
+
+00:02:31.453 --> 00:02:36.862
+You can also broadcast targeted alerts in Notifications Center, build clinical rules
+
+00:02:36.862 --> 00:02:41.884
+and email templates, publish custom electronic forms, and manage granular role
+
+00:02:41.884 --> 00:02:42.657
+permissions.
+
+00:02:43.382 --> 00:02:47.881
+In the top header, authenticated Admins can switch cleanly between Admin, Proctor,
+
+00:02:47.881 --> 00:02:51.392
+and Student views to verify any workflow before students see it.
+
+00:02:51.392 --> 00:02:55.891
+Click Setup and Help anytime for Android and iPhone download links, an interactive
+
+00:02:55.891 --> 00:03:00.170
+setup checklist, and printable training manuals—while the Audit tab logs every
+
+00:03:00.170 --> 00:03:01.542
+action for accreditation.
+
+00:03:02.722 --> 00:03:06.066
+That completes the RadTeaching Program Admin walkthrough.
+
+00:03:06.066 --> 00:03:10.994
+Everything syncs in real time across web, Android, and iPhone with strict role-based
+
+00:03:10.994 --> 00:03:11.522
+security.

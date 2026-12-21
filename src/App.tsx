@@ -14,6 +14,7 @@ import {
   LogOut,
   Monitor,
   Moon,
+  PlayCircle,
   QrCode,
   ShieldCheck,
   Smartphone,
@@ -38,6 +39,7 @@ import { SendNotificationPayload } from './components/PortalNotificationsPanel';
 import { QrFastPassModal } from './components/QrFastPassModal';
 import { RadManagementLogo } from './components/RadManagementLogo';
 import { StudentAbsenceModal } from './components/StudentAbsenceModal';
+import { TrainingVideosModal } from './components/TrainingVideosModal';
 import {
   ALARA_LEVEL_1_THRESHOLD_MREM,
   CLINICAL_SITES,
@@ -233,6 +235,7 @@ export default function App() {
   // Authentication & Navigation State
   const [currentUser, setCurrentUser] = useState<DemoUser | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isLocalDemoVideo, setIsLocalDemoVideo] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [isAdminAccount, setIsAdminAccount] = useState(false);
   const [cloudHydrated, setCloudHydrated] = useState(false);
@@ -363,6 +366,7 @@ export default function App() {
   const [assignProctorModalEvent, setAssignProctorModalEvent] = useState<ScheduleEvent | null>(null);
 
   const [qrFastPassOpen, setQrFastPassOpen] = useState(false);
+  const [trainingVideosOpen, setTrainingVideosOpen] = useState(false);
   const [gpsSimMode, setGpsSimMode] = useState<GpsSimMode>('onsite');
   const [toastMessage, setToastMessage] = useState<{ msg: string; type: string } | null>(null);
 
@@ -456,6 +460,481 @@ export default function App() {
   // Firebase Auth Readiness Gate & Cloud Workspace Hydration
   useEffect(() => {
     let active = true;
+
+    // Isolated local-dev-only synthetic demo mode for automated walkthrough recording.
+    // Completely dead-code-stripped in production builds (import.meta.env.DEV === false)
+    // and keeps firebaseUser === null so ZERO production Firestore reads/writes ever occur.
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      const demoParam = new URLSearchParams(window.location.search).get('demoVideoRole');
+      if (demoParam === 'student' || demoParam === 'proctor' || demoParam === 'admin') {
+        const themeParam = new URLSearchParams(window.location.search).get('demoTheme');
+        if (themeParam === 'dark' || themeParam === 'light') {
+          setTheme(themeParam);
+        }
+        const tpl = DEMO_USERS[demoParam];
+        setIsLocalDemoVideo(true);
+        setIsAdminAccount(demoParam === 'admin');
+        setCurrentUser({ ...tpl });
+        setActiveTab(getDefaultTabForRole(tpl.role));
+
+        // Seed rich synthetic non-PHI clinical records strictly in local-dev demo mode
+        const isoDaysOffset = (deltaDays: number) => {
+          const dt = new Date(Date.now() + deltaDays * 86400000);
+          return dt.toISOString().slice(0, 10);
+        };
+        const weekdayForOffset = (deltaDays: number): Weekday => {
+          const map: Weekday[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+          return map[new Date(Date.now() + deltaDays * 86400000).getDay()];
+        };
+        const demoStudent = DEMO_USERS.student;
+        const demoProctor = DEMO_USERS.proctor;
+        const todayIso = isoDaysOffset(0);
+        const yesterdayIso = isoDaysOffset(-1);
+        const twoDaysAgoIso = isoDaysOffset(-2);
+
+        setRotationAssignments([
+          {
+            id: 'ROT-DEMO-01',
+            studentId: demoStudent.id,
+            studentName: demoStudent.name,
+            cohort: demoStudent.cohort || 'Class of 2027 - Cohort A',
+            proctorId: demoProctor.id,
+            proctorName: demoProctor.name,
+            siteId: 'SITE-NYU',
+            siteName: 'NYU Langone Clinical Center',
+            startDate: isoDaysOffset(-14),
+            endDate: isoDaysOffset(45),
+            assignedDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+            shiftStart: '07:30',
+            shiftEnd: '15:30',
+            active: true,
+          },
+        ]);
+
+        setSiteStaffTechs([
+          {
+            id: 'TECH-DEMO-01',
+            name: 'Elena Rostova, R.T.(R)',
+            email: 'e.rostova@nyulangone-demo.org',
+            phone: '(212) 555-0194',
+            credentials: 'R.T.(R)(ARRT), NYS DOH #RT-88412',
+            siteId: 'SITE-NYU',
+            siteIds: ['SITE-NYU'],
+            siteName: 'NYU Langone Clinical Center',
+            role: 'Senior Staff Radiologic Technologist',
+            canSignOffStudies: true,
+          },
+        ]);
+
+        setLogs([
+          {
+            id: 'LOG-DEMO-01',
+            studentId: demoStudent.id,
+            studentName: demoStudent.name,
+            assignedProctorId: demoProctor.id,
+            procedureId: 'IMG-01',
+            procedureName: 'Chest Routine (PA & Lateral)',
+            region: 'Chest & Thorax',
+            reqType: 'Mandatory',
+            siteId: 'SITE-NYU',
+            siteCode: 'NYU',
+            siteName: 'NYU Langone Clinical Center',
+            datePerformed: todayIso,
+            patientRef: 'PT-SYN-4810',
+            mode: 'Live Patient',
+            viewsTaken: 'PA Upright, Left Lateral',
+            viewBreakdown: [
+              { id: 'VW-D1', viewName: 'PA Upright', kvp: '110', mas: '2.8', sid: '72"' },
+              { id: 'VW-D2', viewName: 'Left Lateral', kvp: '115', mas: '6.4', sid: '72"' },
+            ],
+            technique: { kVp: '110', mAs: '2.8', sid: '72"', grid: 'Wall Bucky 12:1 Grid' },
+            repeatRequired: false,
+            repeatReason: '',
+            deIdCritiqueRef: 'DEID-CHEST-4810',
+            studentNotes:
+              'Full inspiration demonstrated (10 posterior ribs), symmetric SC joints, sharp costophrenic angles, left marker clearly visible.',
+            studentAttested: true,
+            studentAttestTime: `${todayIso} 09:42 EST`,
+            status: 'Pending Proctor',
+            proctorId: demoProctor.id,
+            proctorName: demoProctor.name,
+            competencyLevel: '',
+            proctorNotes: '',
+            proctorAttested: false,
+            proctorAttestTime: '',
+            adminNotes: '',
+            isNewNotification: true,
+          },
+          {
+            id: 'LOG-DEMO-02',
+            studentId: demoStudent.id,
+            studentName: demoStudent.name,
+            assignedProctorId: demoProctor.id,
+            procedureId: 'IMG-05',
+            procedureName: 'Hand',
+            region: 'Upper Extremity',
+            reqType: 'Mandatory',
+            siteId: 'SITE-NYU',
+            siteCode: 'NYU',
+            siteName: 'NYU Langone Clinical Center',
+            datePerformed: yesterdayIso,
+            patientRef: 'PT-SYN-4722',
+            mode: 'Live Patient',
+            viewsTaken: 'PA, PA Oblique (45°), Fan Lateral',
+            technique: { kVp: '56', mAs: '2.5', sid: '40"', grid: 'Tabletop / Non-Grid' },
+            repeatRequired: false,
+            repeatReason: '',
+            deIdCritiqueRef: 'DEID-HAND-4722',
+            studentNotes: 'Clean interphalangeal joint visualization, tight collimation to all digits.',
+            studentAttested: true,
+            studentAttestTime: `${yesterdayIso} 11:15 EST`,
+            status: 'Verified',
+            proctorId: demoProctor.id,
+            proctorName: demoProctor.name,
+            competencyLevel: '4 - Independent & Consistent',
+            proctorNotes: 'Excellent positioning, patient communication, and ALARA collimation.',
+            proctorAttested: true,
+            proctorAttestTime: `${yesterdayIso} 11:28 EST`,
+            adminNotes: '',
+            isNewNotification: false,
+          },
+          {
+            id: 'LOG-DEMO-03',
+            studentId: demoStudent.id,
+            studentName: demoStudent.name,
+            assignedProctorId: demoProctor.id,
+            procedureId: 'IMG-12',
+            procedureName: 'Knee',
+            region: 'Lower Extremity',
+            reqType: 'Mandatory',
+            siteId: 'SITE-NYU',
+            siteCode: 'NYU',
+            siteName: 'NYU Langone Clinical Center',
+            datePerformed: twoDaysAgoIso,
+            patientRef: 'PT-SYN-4619',
+            mode: 'Live Patient',
+            viewsTaken: 'AP, Medial Oblique, Lateral (25° Flexion)',
+            technique: { kVp: '66', mAs: '6.0', sid: '40"', grid: 'Tabletop / Non-Grid' },
+            repeatRequired: false,
+            repeatReason: '',
+            deIdCritiqueRef: 'DEID-KNEE-4619',
+            studentNotes: 'Superimposed femoral condyles on lateral; open patellofemoral joint space.',
+            studentAttested: true,
+            studentAttestTime: `${twoDaysAgoIso} 13:05 EST`,
+            status: 'Verified',
+            proctorId: demoProctor.id,
+            proctorName: demoProctor.name,
+            competencyLevel: '4 - Independent & Consistent',
+            proctorNotes: 'Accurate 5° cephalad angulation on lateral projection.',
+            proctorAttested: true,
+            proctorAttestTime: `${twoDaysAgoIso} 13:20 EST`,
+            adminNotes: '',
+            isNewNotification: false,
+          },
+          {
+            id: 'LOG-DEMO-04',
+            studentId: demoStudent.id,
+            studentName: demoStudent.name,
+            assignedProctorId: demoProctor.id,
+            procedureId: 'IMG-19',
+            procedureName: 'Cervical Spine',
+            region: 'Spine & Pelvis',
+            reqType: 'Mandatory',
+            siteId: 'SITE-NYU',
+            siteCode: 'NYU',
+            siteName: 'NYU Langone Clinical Center',
+            datePerformed: isoDaysOffset(-4),
+            patientRef: 'PT-SYN-4501',
+            mode: 'Live Patient',
+            viewsTaken: 'AP Axial, AP Open-Mouth Odontoid, Lateral',
+            technique: { kVp: '76', mAs: '12.0', sid: '72"', grid: 'Wall Bucky 12:1 Grid' },
+            repeatRequired: true,
+            repeatReason: 'Positioning Error',
+            deIdCritiqueRef: 'DEID-CSPINE-4501',
+            studentNotes: 'Repeated open-mouth odontoid to clear upper incisors from dens.',
+            studentAttested: true,
+            studentAttestTime: `${isoDaysOffset(-4)} 10:18 EST`,
+            status: 'Verified',
+            proctorId: demoProctor.id,
+            proctorName: demoProctor.name,
+            competencyLevel: '3 - Proficient w/ Minor Coaching',
+            proctorNotes: 'Good self-critique and correction on repeat view; C7-T1 cleanly visualized.',
+            proctorAttested: true,
+            proctorAttestTime: `${isoDaysOffset(-4)} 10:35 EST`,
+            adminNotes: '',
+            isNewNotification: false,
+          },
+        ]);
+
+        setAttendanceRecords([
+          {
+            id: 'ATT-DEMO-01',
+            assignmentId: 'ROT-DEMO-01',
+            studentId: demoStudent.id,
+            studentName: demoStudent.name,
+            cohort: demoStudent.cohort || 'Class of 2027 - Cohort A',
+            proctorId: demoProctor.id,
+            proctorName: demoProctor.name,
+            siteId: 'SITE-NYU',
+            siteName: 'NYU Langone Clinical Center',
+            date: yesterdayIso,
+            dayOfWeek: weekdayForOffset(-1),
+            scheduledStart: '07:30',
+            scheduledEnd: '15:30',
+            checkInTime: '07:24',
+            checkOutTime: '15:33',
+            checkInLat: 40.7421,
+            checkInLng: -73.974,
+            checkInDistanceMeters: 28,
+            checkOutDistanceMeters: 31,
+            gpsStatus: 'Verified Onsite',
+            gpsSource: 'Live Browser GPS',
+            flags: [],
+            status: 'Completed',
+            proctorVerified: false,
+            proctorVerifiedBy: '',
+            proctorVerifiedAt: '',
+          },
+          {
+            id: 'ATT-DEMO-02',
+            assignmentId: 'ROT-DEMO-01',
+            studentId: demoStudent.id,
+            studentName: demoStudent.name,
+            cohort: demoStudent.cohort || 'Class of 2027 - Cohort A',
+            proctorId: demoProctor.id,
+            proctorName: demoProctor.name,
+            siteId: 'SITE-NYU',
+            siteName: 'NYU Langone Clinical Center',
+            date: twoDaysAgoIso,
+            dayOfWeek: weekdayForOffset(-2),
+            scheduledStart: '07:30',
+            scheduledEnd: '15:30',
+            checkInTime: '07:26',
+            checkOutTime: '15:32',
+            checkInLat: 40.7421,
+            checkInLng: -73.974,
+            checkInDistanceMeters: 19,
+            checkOutDistanceMeters: 24,
+            gpsStatus: 'Verified Onsite',
+            gpsSource: 'Live Browser GPS',
+            flags: [],
+            status: 'Completed',
+            proctorVerified: true,
+            proctorVerifiedBy: demoProctor.name,
+            proctorVerifiedAt: `${twoDaysAgoIso} 16:05 EST`,
+          },
+        ]);
+
+        setScheduledEvalAlerts([
+          {
+            id: 'EVAL-DEMO-01',
+            title: 'Mid-Rotation Clinical Competency Rubric Evaluation',
+            startDate: isoDaysOffset(-2),
+            endDate: isoDaysOffset(7),
+            siteId: 'SITE-NYU',
+            siteCode: 'NYU',
+            cohort: 'Class of 2027 - Cohort A',
+            targetProctorId: demoProctor.id,
+            instructions:
+              'Complete the 5-domain Likert professionalism & positioning rubric for assigned Cohort A students before the window closes.',
+            createdBy: 'Program Director',
+            createdAt: `${twoDaysAgoIso} 08:30 EST`,
+            active: true,
+            acknowledgedByProctorIds: [],
+          },
+        ]);
+
+        setProctorInAppAlerts([
+          {
+            id: 'NTF-DEMO-01',
+            type: 'evaluation',
+            title: 'Mid-Rotation Evaluation Window Now Open',
+            detail:
+              'Please ensure all pending competencies at NYU Langone Clinical Center are reviewed and your self-evaluation is submitted by Friday at 5:00 PM.',
+            siteCode: 'NYU',
+            time: 'Today · 08:15 AM',
+            sentAt: new Date(Date.now() - 2 * 3600000).toISOString(),
+            unread: true,
+            senderRole: 'Admin',
+            senderId: 'ADM-001',
+            senderName: 'Program Director',
+            recipientRole: 'All',
+            recipientScope: 'site',
+            recipientLabel: 'NYU Langone Clinical Center',
+          },
+          {
+            id: 'NTF-DEMO-02',
+            type: 'competency',
+            title: 'Pending Sign-Off: Maya Lin — Chest Routine (PA & Lateral)',
+            detail:
+              'Maya Lin submitted a live-patient Chest PA & Lateral competency (PT-SYN-4810) ready for proctor review or QR Fast-Pass verification.',
+            siteCode: 'NYU',
+            time: 'Today · 09:42 AM',
+            sentAt: new Date(Date.now() - 3600000).toISOString(),
+            unread: true,
+            senderRole: 'System',
+            senderId: 'SYS',
+            senderName: 'RadTeaching Clinical Engine',
+            recipientRole: 'Proctor',
+            recipientScope: 'individual',
+            recipientId: demoProctor.id,
+            recipientLabel: demoProctor.name,
+          },
+        ]);
+
+        setDosimetryReadings([
+          {
+            id: 'DOS-DEMO-01',
+            studentId: demoStudent.id,
+            studentName: demoStudent.name,
+            cohort: demoStudent.cohort || 'Class of 2027 - Cohort A',
+            badgeSerial: 'LUX-2026-4418',
+            quarter: 'Q4 2026',
+            recordedDate: isoDaysOffset(-10),
+            deepMrem: 18,
+            lensMrem: 22,
+            shallowMrem: 34,
+            alaraLevel1Flag: false,
+            siteName: 'NYU Langone Clinical Center',
+          },
+        ]);
+
+        setOnboardingCredentials([
+          {
+            id: 'ONB-DEMO-01',
+            studentId: demoStudent.id,
+            category: 'Site Safety',
+            title: 'AHA BLS Healthcare Provider Certification',
+            providerOrSite: 'American Heart Association',
+            completedDate: '2026-08-15',
+            expirationDate: '2028-08-15',
+            credentialRef: 'AHA-BLS-904218',
+          },
+          {
+            id: 'ONB-DEMO-02',
+            studentId: demoStudent.id,
+            category: 'TB Screening',
+            title: 'Annual QuantiFERON-TB Gold Clearance',
+            providerOrSite: 'NYU Employee Health',
+            completedDate: '2026-09-02',
+            expirationDate: '2027-09-02',
+            credentialRef: 'QFT-2026-812',
+          },
+        ]);
+
+        setAuditLogs([
+          {
+            id: 'AUD-DEMO-01',
+            timestamp: `${todayIso} 09:42:11 EST`,
+            actor: demoStudent.name,
+            role: 'Student',
+            action: 'COMPETENCY_SUBMITTED',
+            target: 'LOG-DEMO-01',
+            details: 'Logged Chest Routine (PA & Lateral) at NYU Langone Clinical Center (Pending Proctor).',
+          },
+          {
+            id: 'AUD-DEMO-02',
+            timestamp: `${yesterdayIso} 15:33:04 EST`,
+            actor: demoStudent.name,
+            role: 'Student',
+            action: 'SHIFT_GPS_CHECKOUT',
+            target: 'ATT-DEMO-01',
+            details: 'Verified onsite GPS checkout (31m from NYU geofence center).',
+          },
+          {
+            id: 'AUD-DEMO-03',
+            timestamp: `${yesterdayIso} 11:28:40 EST`,
+            actor: demoProctor.name,
+            role: 'Proctor',
+            action: 'COMPETENCY_VERIFIED',
+            target: 'LOG-DEMO-02',
+            details: 'Verified Hand competency for Maya Lin (Level 4 - Independent & Consistent).',
+          },
+        ]);
+
+        setQuizAttempts([
+          {
+            id: 'QZ-DEMO-01',
+            studentId: DEMO_USERS.student.id,
+            studentName: DEMO_USERS.student.name,
+            cohort: DEMO_USERS.student.cohort || 'Class of 2027 - Cohort A',
+            mode: 'Mock Exam',
+            categoryFilter: 'All',
+            totalQuestions: 20,
+            correctCount: 17,
+            scorePercent: 85,
+            passed: true,
+            durationSeconds: 742,
+            domainBreakdown: [
+              { category: 'Patient Care', correct: 5, total: 5, percentage: 100 },
+              { category: 'Safety', correct: 4, total: 5, percentage: 80 },
+              { category: 'Image Production', correct: 4, total: 5, percentage: 80 },
+              { category: 'Procedures', correct: 4, total: 5, percentage: 80 },
+            ],
+            answers: [
+              {
+                questionId: 'ARRT-Q001',
+                category: 'Patient Care',
+                selectedAnswer:
+                  'Proceed with standard low-osmolar iodinated contrast without corticosteroid premedication.',
+                correctAnswer:
+                  'Proceed with standard low-osmolar iodinated contrast without corticosteroid premedication.',
+                isCorrect: true,
+              },
+              {
+                questionId: 'ARRT-Q036',
+                category: 'Safety',
+                selectedAnswer: '176 mGya/min (20 R/min)',
+                correctAnswer: '88 mGya/min (10 R/min)',
+                isCorrect: false,
+              },
+              {
+                questionId: 'ARRT-Q048',
+                category: 'Image Production',
+                selectedAnswer: '30 mAs',
+                correctAnswer: '45 mAs',
+                isCorrect: false,
+              },
+              {
+                questionId: 'ARRT-Q069',
+                category: 'Procedures',
+                selectedAnswer: '10° caudad for the sacrum; 15° cephalad for the coccyx',
+                correctAnswer: '15° cephalad for the sacrum; 10° caudad for the coccyx',
+                isCorrect: false,
+              },
+            ],
+            completedAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+          },
+          {
+            id: 'QZ-DEMO-02',
+            studentId: DEMO_USERS.student.id,
+            studentName: DEMO_USERS.student.name,
+            cohort: DEMO_USERS.student.cohort || 'Class of 2027 - Cohort A',
+            mode: 'Domain Focus',
+            categoryFilter: 'Safety',
+            totalQuestions: 10,
+            correctCount: 7,
+            scorePercent: 70,
+            passed: false,
+            durationSeconds: 410,
+            domainBreakdown: [{ category: 'Safety', correct: 7, total: 10, percentage: 70 }],
+            answers: [
+              {
+                questionId: 'ARRT-Q036',
+                category: 'Safety',
+                selectedAnswer: '176 mGya/min (20 R/min)',
+                correctAnswer: '88 mGya/min (10 R/min)',
+                isCorrect: false,
+              },
+            ],
+            completedAt: new Date(Date.now() - 5 * 86400000).toISOString(),
+          },
+        ]);
+        setAuthReady(true);
+        return;
+      }
+    }
+
     void getRedirectResult(auth).catch(() => {});
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
@@ -5519,7 +5998,7 @@ export default function App() {
   // ==========================================================================
   // RENDER: FULL-SCREEN LOGIN PORTAL (DESKTOP SPLIT + MOBILE NATIVE)
   // ==========================================================================
-  if (!firebaseUser || !currentUser) {
+  if ((!firebaseUser && !isLocalDemoVideo) || !currentUser) {
     return (
       <div className="min-h-[100dvh] w-full flex flex-col lg:grid lg:grid-cols-12 rad-canvas-bg text-slate-900 dark:text-slate-100">
         {/* Left Full-Height Brand Showcase (Desktop Only) */}
@@ -5830,6 +6309,15 @@ export default function App() {
       <header className="no-print sticky top-0 z-30 h-14 px-3.5 bg-white/95 dark:bg-[#041434]/95 backdrop-blur-md border-b border-slate-200 dark:border-sky-500/25 flex items-center justify-between gap-2 shrink-0">
         <RadManagementLogo size="sm" compact />
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTrainingVideosOpen(true)}
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-slate-100 border border-slate-300 text-sky-700 dark:bg-[#071c46] dark:border-sky-500/30 dark:text-sky-300 cursor-pointer"
+            title="Training & Walkthrough Videos"
+            aria-label="Training & Walkthrough Videos"
+          >
+            <PlayCircle className="w-4 h-4" />
+          </button>
           {renderThemeToggle(true)}
           <button
             type="button"
@@ -6105,6 +6593,12 @@ export default function App() {
         onClose={() => setAssignProctorModalEvent(null)}
         onAssignProctor={handleAssignProctorToScheduleEvent}
       />
+      <TrainingVideosModal
+        isOpen={trainingVideosOpen}
+        onClose={() => setTrainingVideosOpen(false)}
+        currentRole={currentUser.role}
+        isAdminAccount={isAdminAccount}
+      />
     </>
   );
 
@@ -6171,6 +6665,16 @@ export default function App() {
                 {currentUser.role} Portal
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setTrainingVideosOpen(true)}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-slate-700 hover:text-sky-700 dark:bg-[#071c46] dark:hover:bg-sky-950/70 dark:border-sky-500/25 dark:hover:border-sky-400/50 dark:text-sky-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              title="Training & Walkthrough Videos"
+            >
+              <PlayCircle className="w-3.5 h-3.5 text-sky-500" />
+              <span>Walkthrough</span>
+            </button>
 
             {renderThemeToggle()}
 
@@ -6276,6 +6780,16 @@ export default function App() {
               )}
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={() => setTrainingVideosOpen(true)}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-slate-700 hover:text-sky-700 dark:bg-[#071c46] dark:hover:bg-sky-950/70 dark:border-sky-500/25 dark:hover:border-sky-400/50 dark:text-sky-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            title="Training & Walkthrough Videos"
+          >
+            <PlayCircle className="w-3.5 h-3.5 text-sky-500" />
+            <span>Walkthrough</span>
+          </button>
 
           {renderThemeToggle()}
 

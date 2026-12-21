@@ -28,6 +28,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { AdminMainTabId } from './AdminDashboardTilesPanel';
+import { AdminWalkthroughVideosSection } from './TrainingVideosModal';
 
 interface AdminHelpGuidePanelProps {
   onNavigateCategory: (mainTab: AdminMainTabId, subTab: string) => void;
@@ -677,6 +678,9 @@ export const AdminHelpGuidePanel: React.FC<AdminHelpGuidePanelProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Narrated HD Walkthrough Videos Section (Student, Proctor, Admin) */}
+      <AdminWalkthroughVideosSection />
 
       {/* Interactive 6-Step Program Setup Checklist */}
       <div className="p-5 rounded-2xl bg-white dark:bg-[#071c46]/90 border border-slate-200 dark:border-sky-500/25 shadow-sm space-y-3.5">
