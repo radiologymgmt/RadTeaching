@@ -12,6 +12,10 @@ import {
 } from 'lucide-react';
 import { DEFAULT_NATIONAL_HOLIDAYS } from '../components/AdminHolidaysPanel';
 import { RadManagementLogo } from '../components/RadManagementLogo';
+import {
+  EmailPasswordAuthForm,
+  ProvisioningBlockedCard,
+} from '../components/EmailPasswordAuthForm';
 import { SendNotificationPayload } from '../components/PortalNotificationsPanel';
 import {
   CLINICAL_SITES,
@@ -44,6 +48,7 @@ import {
   loadQuizAttemptsFromCloud,
   loadQuizQuestionsFromCloud,
   loadWorkspaceModules,
+  ProvisioningError,
   registerFcmTokenToCloud,
   removeFcmTokenFromCloud,
   saveQuizAttemptToCloud,
@@ -174,6 +179,11 @@ export const MobileApp: React.FC = () => {
   const [authReady, setAuthReady] = useState(false);
   const [cloudHydrated, setCloudHydrated] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+  const [provisioningBlock, setProvisioningBlock] = useState<{
+    email: string;
+    reason: 'not_provisioned' | 'archived';
+  } | null>(null);
+  const [authRefreshTick, setAuthRefreshTick] = useState(0);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [studentDrawerOpen, setStudentDrawerOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'error' } | null>(null);
@@ -288,12 +298,13 @@ export const MobileApp: React.FC = () => {
       }
 
       setFirebaseUser(user);
+      setProvisioningBlock(null);
       try {
         const { profile, isAdminAccount: adminFlag } = await ensureCloudUserAccount(user);
         if (!active) return;
         setIsAdminAccount(adminFlag);
 
-        const { modules, existingKeys } = await loadWorkspaceModules(user.uid);
+        const { modules, existingKeys } = await loadWorkspaceModules(user.uid, adminFlag);
         if (!active) return;
         existingModuleKeysRef.current = existingKeys;
 
@@ -455,6 +466,15 @@ export const MobileApp: React.FC = () => {
         });
         setCloudHydrated(true);
       } catch (err) {
+        if (err instanceof ProvisioningError) {
+          if (active) {
+            setProvisioningBlock({ email: err.email, reason: err.reason });
+            setCurrentUser(null);
+            setIsAdminAccount(false);
+            setCloudHydrated(false);
+          }
+          return;
+        }
         console.error('Mobile workspace hydration error:', err);
         if (active) {
           const fallbackAdmin = Boolean(user.emailVerified) && isBootstrappedAdminEmail(user.email);
@@ -479,7 +499,7 @@ export const MobileApp: React.FC = () => {
       active = false;
       unsub();
     };
-  }, []);
+  }, [authRefreshTick]);
 
   // Register FCM Push Notifications once signed in
   useEffect(() => {
@@ -523,14 +543,24 @@ export const MobileApp: React.FC = () => {
     };
 
     const timer = window.setTimeout(() => {
-      (Object.keys(snapshots) as WorkspaceModuleKey[]).forEach((key) => {
-        const serialized = JSON.stringify(snapshots[key]);
-        if (lastSavedHashesRef.current[key] === serialized) return;
-        lastSavedHashesRef.current[key] = serialized;
-        void saveWorkspaceModule(uid, key, snapshots[key], existingModuleKeysRef.current).catch(
-          (err) => console.error(`Offline/cloud sync queued for ${key}:`, err)
-        );
-      });
+      const effectiveAccountRole: 'Student' | 'Proctor' | 'Admin' = isAdminAccount
+        ? 'Admin'
+        : currentUser?.role || 'Student';
+      // Mobile never overwrites full Admin-managed `roster` or `config` modules
+      (['schedules', 'attendance', 'assessments', 'compliance', 'notifications'] as WorkspaceModuleKey[]).forEach(
+        (key) => {
+          const serialized = JSON.stringify(snapshots[key]);
+          if (lastSavedHashesRef.current[key] === serialized) return;
+          lastSavedHashesRef.current[key] = serialized;
+          void saveWorkspaceModule(
+            uid,
+            key,
+            snapshots[key],
+            existingModuleKeysRef.current,
+            effectiveAccountRole
+          ).catch((err) => console.error(`Offline/cloud sync queued for ${key}:`, err));
+        }
+      );
     }, 1500);
 
     return () => window.clearTimeout(timer);
@@ -1027,26 +1057,43 @@ export const MobileApp: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={!authReady || authBusy}
-            onClick={() => void handleSignIn()}
-            className="w-full min-h-[54px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#071c46] border-2 border-sky-500/70 text-slate-900 dark:text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60"
-          >
-            <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
-              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
-              <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
-              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
-            </svg>
-            <span>
-              {!authReady
-                ? 'Checking Session...'
-                : authBusy
-                ? 'Signing In...'
-                : 'Continue with Google Account'}
-            </span>
-          </button>
+          {provisioningBlock ? (
+            <ProvisioningBlockedCard
+              email={provisioningBlock.email}
+              reason={provisioningBlock.reason}
+              onSignOut={() => setProvisioningBlock(null)}
+            />
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={!authReady || authBusy}
+                onClick={() => void handleSignIn()}
+                className="w-full min-h-[54px] px-4 rounded-2xl bg-white hover:bg-slate-50 dark:bg-[#071c46] border-2 border-sky-500/70 text-slate-900 dark:text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60"
+              >
+                <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z" />
+                  <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z" />
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z" />
+                </svg>
+                <span>
+                  {!authReady
+                    ? 'Checking Session...'
+                    : authBusy
+                    ? 'Signing In...'
+                    : 'Continue with Google Account'}
+                </span>
+              </button>
+
+              <EmailPasswordAuthForm
+                compact
+                disabled={!authReady || authBusy}
+                onSuccessMessage={(msg) => showToast(msg)}
+                onVerifiedRefresh={() => setAuthRefreshTick((t) => t + 1)}
+              />
+            </>
+          )}
 
           {toast && (
             <div

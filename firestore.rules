@@ -24,6 +24,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailDocId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 160
+        && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -36,20 +43,55 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function hasVerifiedEmail() {
+      return isVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && isValidEmailDocId(request.auth.token.email.lower());
+    }
+
+    function hasProvisionedRecordDoc() {
+      return hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower()));
+    }
+
+    function hasActiveProvisionedRecord() {
+      return hasProvisionedRecordDoc()
+        && get(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower())).data.status == 'active';
+    }
+
+    function provisionedRole() {
+      return get(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower())).data.role;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in ['radiologymgmt@gmail.com', 'mayeline.griffin@gmail.com'];
+    }
+
     function isAdmin() {
-      return isVerified() && (
-        ('email' in request.auth.token &&
-          request.auth.token.email in ['radiologymgmt@gmail.com', 'mayeline.griffin@gmail.com']) ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isBootstrappedAdmin()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        || (hasActiveProvisionedRecord() && provisionedRole() == 'Admin');
+    }
+
+    function isProvisionedMember() {
+      return isBootstrappedAdmin()
+        || hasActiveProvisionedRecord()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     function isProctorOrAdmin() {
-      return isAdmin() || (
-        isVerified() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Proctor', 'Admin']
-      );
+      return isAdmin()
+        || (hasActiveProvisionedRecord() && provisionedRole() in ['Proctor', 'Admin'])
+        || (
+          isVerified()
+          && !hasProvisionedRecordDoc()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Proctor', 'Admin']
+        );
     }
 
     function isStringBetween(val, minLen, maxLen) {
@@ -388,6 +430,62 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidProvisionedUser(data, emailKey) {
+      return data.keys().hasAll([
+          'email', 'displayName', 'role', 'portalRecordId', 'status',
+          'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'displayName', 'role', 'clinicalRole', 'portalRecordId',
+          'cohort', 'assignedSiteCode', 'assignedSiteIds', 'status',
+          'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.email == emailKey
+        && isValidEmailDocId(emailKey)
+        && isStringBetween(data.displayName, 1, 120)
+        && data.role in ['Student', 'Proctor', 'Admin']
+        && isOptionalString(data, 'clinicalRole', 64)
+        && isValidId(data.portalRecordId)
+        && data.portalRecordId.size() <= 64
+        && isOptionalString(data, 'cohort', 80)
+        && isOptionalString(data, 'assignedSiteCode', 32)
+        && (
+          !('assignedSiteIds' in data) ||
+          (
+            data.assignedSiteIds is list &&
+            data.assignedSiteIds.size() <= 25 &&
+            (data.assignedSiteIds.size() == 0 || isStringBetween(data.assignedSiteIds[0], 1, 64))
+          )
+        )
+        && data.status in ['active', 'archived']
+        && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgWorkspaceRoot(data, orgId) {
+      return data.keys().hasAll(['orgId', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orgId', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.orgId == orgId
+        && isValidId(data.orgId)
+        && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgWorkspaceModule(data, orgId, moduleKey) {
+      return data.keys().hasAll(['orgId', 'moduleKey', 'data', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orgId', 'moduleKey', 'data', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.orgId == orgId
+        && isValidId(data.orgId)
+        && data.moduleKey == moduleKey
+        && data.moduleKey in ['roster', 'schedules', 'attendance', 'assessments', 'compliance', 'config', 'notifications']
+        && data.data is map
+        && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION 1: /users/{userId} & ISOLATED PII /users/{userId}/private/{docId}
     // =========================================================================
@@ -402,7 +500,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (isOwner(userId) && incoming().role == 'Student')
+          (
+            isOwner(userId) &&
+            hasActiveProvisionedRecord() &&
+            incoming().role == provisionedRole()
+          )
         );
 
       allow update: if isVerified()
@@ -415,8 +517,12 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId) &&
-            incoming().role == existing().role &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'cohort', 'assignedSiteCode', 'updatedAt'])
+            hasActiveProvisionedRecord() &&
+            incoming().role == provisionedRole() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'clinicalRole', 'portalRecordId',
+              'photoURL', 'cohort', 'assignedSiteCode', 'updatedAt'
+            ])
           )
         );
 
@@ -424,10 +530,10 @@ service cloud.firestore {
 
       // PILLAR 6: STRICT PII ISOLATION SUBCOLLECTION
       match /private/{docId} {
-        allow get: if isVerified() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
-        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+        allow get: if isProvisionedMember() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isProvisionedMember() && (resource.data.ownerUid == request.auth.uid || isAdmin());
 
-        allow create: if isVerified()
+        allow create: if isProvisionedMember()
           && isValidId(userId)
           && isValidId(docId)
           && isValidUserPrivateInfo(incoming(), userId)
@@ -435,7 +541,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (isOwner(userId) || isAdmin());
 
-        allow update: if isVerified()
+        allow update: if isProvisionedMember()
           && isValidId(userId)
           && isValidId(docId)
           && isValidUserPrivateInfo(incoming(), userId)
@@ -450,15 +556,15 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isVerified() && isValidId(userId) && isValidId(docId) && isAdmin();
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
       }
 
       // MOBILE PUSH NOTIFICATION (FCM) DEVICE TOKENS SUBCOLLECTION
       match /fcmTokens/{tokenId} {
-        allow get: if isVerified() && isValidId(userId) && isValidId(tokenId) && (isOwner(userId) || isAdmin());
-        allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+        allow get: if isProvisionedMember() && isValidId(userId) && isValidId(tokenId) && (isOwner(userId) || isAdmin());
+        allow list: if isProvisionedMember() && (resource.data.ownerUid == request.auth.uid || isAdmin());
 
-        allow create: if isVerified()
+        allow create: if isProvisionedMember()
           && isValidId(userId)
           && isValidId(tokenId)
           && isValidFcmToken(incoming(), userId, tokenId)
@@ -466,7 +572,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (isOwner(userId) || isAdmin());
 
-        allow update: if isVerified()
+        allow update: if isProvisionedMember()
           && isValidId(userId)
           && isValidId(tokenId)
           && isValidFcmToken(incoming(), userId, tokenId)
@@ -501,8 +607,8 @@ service cloud.firestore {
     // COLLECTION 3: /clinicalSites/{siteId}
     // =========================================================================
     match /clinicalSites/{siteId} {
-      allow get: if isVerified() && isValidId(siteId) && (existing().visibility == 'program' || isAdmin());
-      allow list: if isVerified() && (resource.data.visibility == 'program' || isAdmin());
+      allow get: if isProvisionedMember() && isValidId(siteId) && (existing().visibility == 'program' || isAdmin());
+      allow list: if isProvisionedMember() && (resource.data.visibility == 'program' || isAdmin());
 
       allow create: if isAdmin()
         && isValidId(siteId)
@@ -526,14 +632,14 @@ service cloud.firestore {
     // COLLECTION 4: /competencyLogs/{logId} (ACTION-BASED + TERMINAL LOCK)
     // =========================================================================
     match /competencyLogs/{logId} {
-      allow get: if isVerified() && isValidId(logId) && (
+      allow get: if isProvisionedMember() && isValidId(logId) && (
         existing().ownerUid == request.auth.uid || isProctorOrAdmin()
       );
-      allow list: if isVerified() && (
+      allow list: if isProvisionedMember() && (
         resource.data.ownerUid == request.auth.uid || isProctorOrAdmin()
       );
 
-      allow create: if isVerified()
+      allow create: if isProvisionedMember()
         && isValidId(logId)
         && isValidCompetencyLog(incoming(), logId)
         && incoming().createdAt == request.time
@@ -546,7 +652,7 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isVerified()
+      allow update: if isProvisionedMember()
         && isValidId(logId)
         && isValidCompetencyLog(incoming(), logId)
         && incoming().id == existing().id
@@ -584,18 +690,18 @@ service cloud.firestore {
     // COLLECTION 5: /clinicalDocuments/{docId} (PDF & IMAGE STORAGE METADATA)
     // =========================================================================
     match /clinicalDocuments/{docId} {
-      allow get: if isVerified() && isValidId(docId) && (
+      allow get: if isProvisionedMember() && isValidId(docId) && (
         existing().ownerUid == request.auth.uid ||
         existing().visibility == 'program' ||
         isAdmin()
       );
-      allow list: if isVerified() && (
+      allow list: if isProvisionedMember() && (
         resource.data.ownerUid == request.auth.uid ||
         resource.data.visibility == 'program' ||
         isAdmin()
       );
 
-      allow create: if isVerified()
+      allow create: if isProvisionedMember()
         && isValidId(docId)
         && isValidClinicalDocument(incoming(), docId)
         && incoming().ownerUid == request.auth.uid
@@ -606,7 +712,7 @@ service cloud.firestore {
           incoming().visibility == 'private'
         );
 
-      allow update: if isVerified()
+      allow update: if isProvisionedMember()
         && isValidId(docId)
         && isValidClinicalDocument(incoming(), docId)
         && incoming().id == existing().id
@@ -622,7 +728,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isVerified() && isValidId(docId) && (
+      allow delete: if isProvisionedMember() && isValidId(docId) && (
         existing().ownerUid == request.auth.uid || isAdmin()
       );
     }
@@ -631,19 +737,19 @@ service cloud.firestore {
     // COLLECTION 6: /notifications/{notificationId} & /replies/{replyId}
     // =========================================================================
     match /notifications/{notificationId} {
-      allow get: if isVerified() && isValidId(notificationId) && (
+      allow get: if isProvisionedMember() && isValidId(notificationId) && (
         existing().senderUid == request.auth.uid ||
         existing().visibility == 'program' ||
         isAdmin()
       );
-      allow list: if isVerified() && (
+      allow list: if isProvisionedMember() && (
         resource.data.senderUid == request.auth.uid ||
         resource.data.visibility == 'program' ||
         isAdmin()
       );
 
       // Students CANNOT create new notifications; Proctors strictly individual only; Admins any scope
-      allow create: if isVerified()
+      allow create: if isProvisionedMember()
         && isValidId(notificationId)
         && isValidNotification(incoming(), notificationId)
         && incoming().senderUid == request.auth.uid
@@ -658,20 +764,19 @@ service cloud.firestore {
           )
         );
 
-      allow update: if isVerified()
+      allow update: if isAdmin()
         && isValidId(notificationId)
         && isValidNotification(incoming(), notificationId)
         && incoming().id == existing().id
         && incoming().senderUid == existing().senderUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isAdmin();
+        && incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(notificationId);
 
       // PILLAR 1 MASTER GATE: Replies require existing parent notification
       match /replies/{replyId} {
-        allow get: if isVerified()
+        allow get: if isProvisionedMember()
           && isValidId(notificationId)
           && isValidId(replyId)
           && exists(/databases/$(database)/documents/notifications/$(notificationId))
@@ -682,7 +787,8 @@ service cloud.firestore {
             isAdmin()
           );
 
-        allow list: if isVerified()
+        allow list: if isProvisionedMember()
+          && isValidId(notificationId)
           && exists(/databases/$(database)/documents/notifications/$(notificationId))
           && (
             resource.data.notificationId == notificationId && (
@@ -692,7 +798,7 @@ service cloud.firestore {
             )
           );
 
-        allow create: if isVerified()
+        allow create: if isProvisionedMember()
           && isValidId(notificationId)
           && isValidId(replyId)
           && isValidNotificationReply(incoming(), notificationId, replyId)
@@ -713,14 +819,14 @@ service cloud.firestore {
     // COLLECTION 7: /auditLogs/{eventId} (IMMUTABLE APPEND-ONLY)
     // =========================================================================
     match /auditLogs/{eventId} {
-      allow get: if isVerified() && isValidId(eventId) && (
+      allow get: if isProvisionedMember() && isValidId(eventId) && (
         existing().actorUid == request.auth.uid || isAdmin()
       );
-      allow list: if isVerified() && (
+      allow list: if isProvisionedMember() && (
         resource.data.actorUid == request.auth.uid || isAdmin()
       );
 
-      allow create: if isVerified()
+      allow create: if isProvisionedMember()
         && isValidId(eventId)
         && isValidAuditEvent(incoming(), eventId)
         && incoming().actorUid == request.auth.uid
@@ -733,17 +839,17 @@ service cloud.firestore {
     // COLLECTION 8: /workspaces/{workspaceId} & /modules/{moduleKey}
     // =========================================================================
     match /workspaces/{workspaceId} {
-      allow get: if isVerified() && isValidId(workspaceId) && (isOwner(workspaceId) || isAdmin());
-      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow get: if isProvisionedMember() && isValidId(workspaceId) && (isOwner(workspaceId) || isAdmin());
+      allow list: if isProvisionedMember() && (resource.data.ownerUid == request.auth.uid || isAdmin());
 
-      allow create: if isVerified()
+      allow create: if isProvisionedMember()
         && isValidId(workspaceId)
         && isValidWorkspaceRoot(incoming(), workspaceId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (isOwner(workspaceId) || isAdmin());
 
-      allow update: if isVerified()
+      allow update: if isProvisionedMember()
         && isValidId(workspaceId)
         && isValidWorkspaceRoot(incoming(), workspaceId)
         && incoming().ownerUid == existing().ownerUid
@@ -761,7 +867,7 @@ service cloud.firestore {
 
       // PILLAR 1 MASTER GATE: Module access derived from parent workspace ownerUid
       match /modules/{moduleKey} {
-        allow get: if isVerified()
+        allow get: if isProvisionedMember()
           && isValidId(workspaceId)
           && isValidId(moduleKey)
           && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
@@ -770,14 +876,15 @@ service cloud.firestore {
             isAdmin()
           );
 
-        allow list: if isVerified()
+        allow list: if isProvisionedMember()
+          && isValidId(workspaceId)
           && exists(/databases/$(database)/documents/workspaces/$(workspaceId))
           && (
             resource.data.ownerUid == request.auth.uid ||
             isAdmin()
           );
 
-        allow create: if isVerified()
+        allow create: if isProvisionedMember()
           && isValidId(workspaceId)
           && isValidId(moduleKey)
           && isValidWorkspaceModule(incoming(), workspaceId, moduleKey)
@@ -789,7 +896,7 @@ service cloud.firestore {
             isAdmin()
           );
 
-        allow update: if isVerified()
+        allow update: if isProvisionedMember()
           && isValidId(workspaceId)
           && isValidId(moduleKey)
           && isValidWorkspaceModule(incoming(), workspaceId, moduleKey)
@@ -829,8 +936,8 @@ service cloud.firestore {
     //   - updatedAt: timestamp (required, == request.time on create/update)
     // =========================================================================
     match /quizQuestions/{questionId} {
-      allow get: if isVerified() && isValidId(questionId);
-      allow list: if isVerified();
+      allow get: if isProvisionedMember() && isValidId(questionId);
+      allow list: if isProvisionedMember();
 
       allow create: if isAdmin()
         && isValidId(questionId)
@@ -872,14 +979,14 @@ service cloud.firestore {
     //   - updatedAt: timestamp (required, == request.time on create/update)
     // =========================================================================
     match /quizAttempts/{attemptId} {
-      allow get: if isVerified() && isValidId(attemptId) && (
+      allow get: if isProvisionedMember() && isValidId(attemptId) && (
         existing().ownerUid == request.auth.uid || isAdmin()
       );
-      allow list: if isVerified() && (
+      allow list: if isProvisionedMember() && (
         resource.data.ownerUid == request.auth.uid || isAdmin()
       );
 
-      allow create: if isVerified()
+      allow create: if isProvisionedMember()
         && isValidId(attemptId)
         && isValidQuizAttempt(incoming(), attemptId)
         && incoming().createdAt == request.time
@@ -898,6 +1005,132 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(attemptId);
+    }
+
+    // =========================================================================
+    // COLLECTION 11: /provisionedUsers/{emailKey} (IN-APP PROVISIONED ACCOUNTS)
+    // Assumed Data Model:
+    //   - email: string (required, immutable, normalized lowercase email == emailKey, 3..160 chars)
+    //   - displayName: string (required, 1..120 chars)
+    //   - role: string (required, enum: Student | Proctor | Admin)
+    //   - clinicalRole: string (optional, <= 64 chars)
+    //   - portalRecordId: string (required, valid ID, <= 64 chars)
+    //   - cohort: string (optional, <= 80 chars)
+    //   - assignedSiteCode: string (optional, <= 32 chars)
+    //   - assignedSiteIds: list<string> (optional, <= 25 items; non-empty first item 1..64 chars)
+    //   - status: string (required, enum: active | archived)
+    //   - updatedByUid: string (required, valid ID, == request.auth.uid)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time on create/update)
+    // =========================================================================
+    match /provisionedUsers/{emailKey} {
+      allow get: if isVerified()
+        && isValidEmailDocId(emailKey)
+        && (
+          (
+            'email' in request.auth.token &&
+            request.auth.token.email is string &&
+            request.auth.token.email.lower() == emailKey
+          ) ||
+          isAdmin()
+        );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidEmailDocId(emailKey)
+        && isValidProvisionedUser(incoming(), emailKey)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidEmailDocId(emailKey)
+        && isValidProvisionedUser(incoming(), emailKey)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidEmailDocId(emailKey);
+    }
+
+    // =========================================================================
+    // COLLECTION 12: /orgWorkspaces/{orgId} & /modules/{moduleKey} (SHARED ORG SYNC)
+    // Assumed Data Model (Root):
+    //   - orgId: string (required, immutable, valid ID == orgId, <= 128 chars)
+    //   - updatedByUid: string (required, valid ID, == request.auth.uid)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time on create/update)
+    // Assumed Data Model (Module):
+    //   - orgId: string (required, immutable, valid ID == orgId, <= 128 chars)
+    //   - moduleKey: string (required, immutable, enum: roster | schedules | attendance | assessments | compliance | config | notifications)
+    //   - data: map (required, shared module state payload)
+    //   - updatedByUid: string (required, valid ID, == request.auth.uid)
+    //   - createdAt: timestamp (required, immutable, == request.time on create)
+    //   - updatedAt: timestamp (required, == request.time on create/update)
+    // =========================================================================
+    match /orgWorkspaces/{orgId} {
+      allow get: if isProvisionedMember() && isValidId(orgId);
+      allow list: if isProvisionedMember();
+
+      allow create: if isAdmin()
+        && isValidId(orgId)
+        && isValidOrgWorkspaceRoot(incoming(), orgId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(orgId)
+        && isValidOrgWorkspaceRoot(incoming(), orgId)
+        && incoming().orgId == existing().orgId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(orgId);
+
+      // PILLAR 1 MASTER GATE: Module access requires existing parent org workspace
+      match /modules/{moduleKey} {
+        allow get: if isProvisionedMember()
+          && isValidId(orgId)
+          && isValidId(moduleKey)
+          && exists(/databases/$(database)/documents/orgWorkspaces/$(orgId));
+
+        allow list: if isProvisionedMember()
+          && isValidId(orgId)
+          && exists(/databases/$(database)/documents/orgWorkspaces/$(orgId));
+
+        allow create: if isAdmin()
+          && isValidId(orgId)
+          && isValidId(moduleKey)
+          && exists(/databases/$(database)/documents/orgWorkspaces/$(orgId))
+          && isValidOrgWorkspaceModule(incoming(), orgId, moduleKey)
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        // Role-scoped module writes: roster & config are Admin-only; schedules are Proctor/Admin;
+        // attendance, assessments, compliance, notifications allow provisioned members.
+        allow update: if isProvisionedMember()
+          && isValidId(orgId)
+          && isValidId(moduleKey)
+          && exists(/databases/$(database)/documents/orgWorkspaces/$(orgId))
+          && isValidOrgWorkspaceModule(incoming(), orgId, moduleKey)
+          && incoming().orgId == existing().orgId
+          && incoming().moduleKey == existing().moduleKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedByUid', 'updatedAt'])
+          && (
+            moduleKey in ['attendance', 'assessments', 'compliance', 'notifications'] ||
+            (moduleKey == 'schedules' && isProctorOrAdmin()) ||
+            isAdmin()
+          );
+
+        allow delete: if isAdmin() && isValidId(orgId) && isValidId(moduleKey);
+      }
     }
   }
 }

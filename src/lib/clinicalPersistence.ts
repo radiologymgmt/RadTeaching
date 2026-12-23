@@ -14,13 +14,18 @@ import {
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import {
+  AdminUserProfile,
   AuditEvent,
+  ClinicalInstructorProfile,
   ClinicalSite,
   CompetencyLog,
+  CoveringTechnologist,
+  ProctorProfile,
   QuizAttempt,
   QuizCategory,
   QuizQuestion,
   SharedDocumentItem,
+  StudentProfile,
 } from '../types';
 import {
   db,
@@ -47,7 +52,72 @@ export interface CloudUserProfile {
   portalRecordId: string;
   cohort?: string;
   assignedSiteCode?: string;
+  assignedSiteIds?: string[];
   photoURL?: string;
+}
+
+export class ProvisioningError extends Error {
+  constructor(
+    public readonly reason: 'not_provisioned' | 'archived',
+    public readonly email: string
+  ) {
+    super(
+      reason === 'archived'
+        ? `Account ${email} has been archived.`
+        : `Account ${email} is not provisioned in this organization.`
+    );
+    this.name = 'ProvisioningError';
+  }
+}
+
+export interface ProvisionedUserRosterInput {
+  students: StudentProfile[];
+  proctors: ProctorProfile[];
+  adminUsers: AdminUserProfile[];
+  clinicalInstructors?: ClinicalInstructorProfile[];
+  siteStaffTechs?: CoveringTechnologist[];
+}
+
+const ALL_WORKSPACE_MODULE_KEYS: WorkspaceModuleKey[] = [
+  'roster',
+  'schedules',
+  'attendance',
+  'assessments',
+  'compliance',
+  'config',
+  'notifications',
+];
+
+const ORG_WORKSPACE_ID = 'default';
+const VALID_EMAIL_DOC_RE = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+
+export function normalizeEmailKey(email?: string | null): string | null {
+  if (!email) return null;
+  const cleaned = email.trim().toLowerCase();
+  if (cleaned.length < 3 || cleaned.length > 160) return null;
+  return VALID_EMAIL_DOC_RE.test(cleaned) ? cleaned : null;
+}
+
+export function canRoleWriteOrgModule(
+  role: 'Student' | 'Proctor' | 'Admin',
+  moduleKey: WorkspaceModuleKey
+): boolean {
+  if (role === 'Admin') return true;
+  if (role === 'Proctor') {
+    return (
+      moduleKey === 'schedules' ||
+      moduleKey === 'attendance' ||
+      moduleKey === 'assessments' ||
+      moduleKey === 'compliance' ||
+      moduleKey === 'notifications'
+    );
+  }
+  return (
+    moduleKey === 'attendance' ||
+    moduleKey === 'assessments' ||
+    moduleKey === 'compliance' ||
+    moduleKey === 'notifications'
+  );
 }
 
 export interface UploadedCloudDocument {
@@ -109,45 +179,116 @@ export async function ensureCloudUserAccount(user: User): Promise<{
   const uid = sanitizeDocId(user.uid, 128);
   const userPath = `users/${uid}`;
   const privatePath = `users/${uid}/private/info`;
-  const workspacePath = `workspaces/${uid}`;
+  const emailKey = normalizeEmailKey(user.email);
   const isBootstrappedAdmin =
     Boolean(user.emailVerified) && isBootstrappedAdminEmail(user.email);
 
-  let profile: CloudUserProfile;
+  // Check authoritative email-keyed provisioned directory
+  let provData: Record<string, unknown> | null = null;
+  if (emailKey) {
+    try {
+      const provSnap = await getDoc(doc(db, 'provisionedUsers', emailKey));
+      if (provSnap.exists()) {
+        provData = provSnap.data() as Record<string, unknown>;
+      }
+    } catch (err) {
+      if (!isBootstrappedAdmin) {
+        console.warn('Unable to check provisionedUsers directory:', err);
+      }
+    }
+  }
+
+  // Enforce provisioned-only access for non-bootstrapped accounts
+  if (!isBootstrappedAdmin) {
+    if (!provData) {
+      throw new ProvisioningError('not_provisioned', user.email || 'Unknown email');
+    }
+    if (provData.status !== 'active') {
+      throw new ProvisioningError('archived', user.email || 'Unknown email');
+    }
+  }
+
+  const provRoleRaw = provData?.role;
+  const resolvedRole: 'Student' | 'Proctor' | 'Admin' = isBootstrappedAdmin
+    ? 'Admin'
+    : provRoleRaw === 'Admin' || provRoleRaw === 'Proctor' || provRoleRaw === 'Student'
+    ? provRoleRaw
+    : 'Student';
+
+  const resolvedDisplayName = clampString(
+    (provData?.displayName as string | undefined) || user.displayName,
+    120,
+    'RadTeaching User'
+  );
+  const resolvedClinicalRole = clampString(
+    (provData?.clinicalRole as string | undefined) ||
+      (resolvedRole === 'Admin'
+        ? 'ADMIN'
+        : resolvedRole === 'Proctor'
+        ? 'SITE_PROCTOR'
+        : 'STUDENT'),
+    64
+  );
+  const resolvedPortalRecordId = sanitizeDocId(
+    (provData?.portalRecordId as string | undefined) ||
+      (isBootstrappedAdmin ? 'ADM-001' : uid),
+    64
+  );
+  const resolvedCohort = provData?.cohort
+    ? clampString(String(provData.cohort), 80)
+    : isBootstrappedAdmin
+    ? 'Administration'
+    : undefined;
+  const resolvedSiteCode = provData?.assignedSiteCode
+    ? clampString(String(provData.assignedSiteCode), 32)
+    : isBootstrappedAdmin
+    ? 'ALL'
+    : undefined;
+  const resolvedSiteIds = Array.isArray(provData?.assignedSiteIds)
+    ? (provData.assignedSiteIds as unknown[]).map((s) => String(s)).filter(Boolean).slice(0, 25)
+    : undefined;
+  const resolvedPhotoUrl = clampString(user.photoURL, 512) || undefined;
+
+  const profile: CloudUserProfile = {
+    uid,
+    displayName: resolvedDisplayName,
+    role: resolvedRole,
+    clinicalRole: resolvedClinicalRole,
+    portalRecordId: resolvedPortalRecordId,
+    cohort: resolvedCohort,
+    assignedSiteCode: resolvedSiteCode,
+    assignedSiteIds: resolvedSiteIds,
+    photoURL: resolvedPhotoUrl,
+  };
 
   try {
-    const snap = await getDoc(doc(db, 'users', uid));
+    const userRef = doc(db, 'users', uid);
+    const snap = await getDoc(userRef);
     if (snap.exists()) {
-      const data = snap.data() as Partial<CloudUserProfile>;
-      profile = {
-        uid,
-        displayName: clampString(data.displayName || user.displayName, 120, 'RadTeaching User'),
-        role: isBootstrappedAdmin
-          ? 'Admin'
-          : data.role === 'Admin' || data.role === 'Proctor' || data.role === 'Student'
-          ? data.role
-          : 'Student',
-        clinicalRole: data.clinicalRole,
-        portalRecordId: sanitizeDocId(
-          data.portalRecordId || (isBootstrappedAdmin ? 'ADM-001' : 'STU-402'),
-          64
-        ),
-        cohort: data.cohort,
-        assignedSiteCode: data.assignedSiteCode,
-        photoURL: data.photoURL || user.photoURL || undefined,
+      const existing = snap.data() as Partial<CloudUserProfile>;
+      const updatePayload: Record<string, unknown> = {
+        displayName: profile.displayName,
+        role: profile.role,
+        portalRecordId: profile.portalRecordId,
+        updatedAt: serverTimestamp(),
       };
+      if (profile.clinicalRole) updatePayload.clinicalRole = profile.clinicalRole;
+      if (profile.cohort) updatePayload.cohort = profile.cohort;
+      if (profile.assignedSiteCode) updatePayload.assignedSiteCode = profile.assignedSiteCode;
+      if (profile.photoURL) updatePayload.photoURL = profile.photoURL;
+
+      const needsSync =
+        existing.role !== profile.role ||
+        existing.displayName !== profile.displayName ||
+        existing.portalRecordId !== profile.portalRecordId ||
+        existing.clinicalRole !== profile.clinicalRole ||
+        existing.cohort !== profile.cohort ||
+        existing.assignedSiteCode !== profile.assignedSiteCode;
+
+      if (needsSync) {
+        await updateDoc(userRef, updatePayload);
+      }
     } else {
-      const role: 'Student' | 'Proctor' | 'Admin' = isBootstrappedAdmin ? 'Admin' : 'Student';
-      profile = {
-        uid,
-        displayName: clampString(user.displayName, 120, 'RadTeaching User'),
-        role,
-        clinicalRole: isBootstrappedAdmin ? 'Program Director' : 'Clinical Student',
-        portalRecordId: isBootstrappedAdmin ? 'ADM-001' : 'STU-402',
-        cohort: isBootstrappedAdmin ? 'Administration' : 'Class of 2027 - Cohort A',
-        assignedSiteCode: isBootstrappedAdmin ? 'ALL' : 'NYU',
-        photoURL: clampString(user.photoURL, 512) || undefined,
-      };
       const createPayload: Record<string, unknown> = {
         uid: profile.uid,
         displayName: profile.displayName,
@@ -156,14 +297,12 @@ export async function ensureCloudUserAccount(user: User): Promise<{
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
-      if (profile.clinicalRole) createPayload.clinicalRole = clampString(profile.clinicalRole, 64);
-      if (profile.cohort) createPayload.cohort = clampString(profile.cohort, 80);
-      if (profile.assignedSiteCode) {
-        createPayload.assignedSiteCode = clampString(profile.assignedSiteCode, 32);
-      }
-      if (profile.photoURL) createPayload.photoURL = clampString(profile.photoURL, 512);
+      if (profile.clinicalRole) createPayload.clinicalRole = profile.clinicalRole;
+      if (profile.cohort) createPayload.cohort = profile.cohort;
+      if (profile.assignedSiteCode) createPayload.assignedSiteCode = profile.assignedSiteCode;
+      if (profile.photoURL) createPayload.photoURL = profile.photoURL;
 
-      await setDoc(doc(db, 'users', uid), createPayload);
+      await setDoc(userRef, createPayload);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, userPath);
@@ -184,50 +323,305 @@ export async function ensureCloudUserAccount(user: User): Promise<{
     handleFirestoreError(error, OperationType.WRITE, privatePath);
   }
 
-  // Ensure user's synced workspace root document exists
-  try {
-    const wsSnap = await getDoc(doc(db, 'workspaces', uid));
-    if (!wsSnap.exists()) {
-      await setDoc(doc(db, 'workspaces', uid), {
-        ownerUid: uid,
-        activeRoleView: profile.role,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, workspacePath);
-  }
-
   return {
     profile,
     isAdminAccount: isBootstrappedAdmin || profile.role === 'Admin',
   };
 }
 
-export async function loadWorkspaceModules(uid: string): Promise<{
+/**
+ * Admin-only sync: mirrors every Student, Proctor, Admin, Clinical Instructor, and
+ * Site Staff Tech created/edited/archived in User Creation into `/provisionedUsers/{email}`
+ * so any provisioned user from any organization can sign in with Google or Email/Password.
+ */
+export async function syncProvisionedUsersFromRoster(
+  actorUid: string,
+  roster: ProvisionedUserRosterInput
+): Promise<void> {
+  const safeUid = sanitizeDocId(actorUid, 128);
+
+  type DesiredRecord = {
+    email: string;
+    displayName: string;
+    role: 'Student' | 'Proctor' | 'Admin';
+    clinicalRole: string;
+    portalRecordId: string;
+    cohort?: string;
+    assignedSiteCode?: string;
+    assignedSiteIds?: string[];
+    status: 'active' | 'archived';
+    priority: number;
+  };
+
+  const desired = new Map<string, DesiredRecord>();
+  const upsert = (rec: DesiredRecord) => {
+    const existing = desired.get(rec.email);
+    if (!existing || rec.priority >= existing.priority) {
+      desired.set(rec.email, rec);
+    }
+  };
+
+  // Priority 1: Students
+  for (const s of roster.students || []) {
+    const emailKey = normalizeEmailKey(s.email);
+    if (!emailKey) continue;
+    upsert({
+      email: emailKey,
+      displayName: clampString(s.name, 120, 'Student'),
+      role: 'Student',
+      clinicalRole: 'STUDENT',
+      portalRecordId: sanitizeDocId(s.id, 64),
+      cohort: s.cohort ? clampString(s.cohort, 80) : undefined,
+      assignedSiteCode: s.assignedSiteId ? clampString(s.assignedSiteId, 32) : undefined,
+      assignedSiteIds: s.assignedSiteId ? [clampString(s.assignedSiteId, 64)] : undefined,
+      status: s.archived ? 'archived' : 'active',
+      priority: 1,
+    });
+  }
+
+  // Priority 2: Site Staff Techs (Proctor portal sign-off permissions)
+  for (const t of roster.siteStaffTechs || []) {
+    const emailKey = normalizeEmailKey(t.email);
+    if (!emailKey) continue;
+    const siteIds = (t.siteIds && t.siteIds.length > 0 ? t.siteIds : t.siteId ? [t.siteId] : [])
+      .map((id) => clampString(id, 64))
+      .filter(Boolean)
+      .slice(0, 25);
+    upsert({
+      email: emailKey,
+      displayName: clampString(t.name, 120, 'Site Staff Tech'),
+      role: 'Proctor',
+      clinicalRole: 'STAFF_TECH',
+      portalRecordId: sanitizeDocId(t.id, 64),
+      assignedSiteIds: siteIds.length > 0 ? siteIds : undefined,
+      status: t.archived ? 'archived' : 'active',
+      priority: 2,
+    });
+  }
+
+  // Priority 3: Clinical Instructors
+  for (const ci of roster.clinicalInstructors || []) {
+    const emailKey = normalizeEmailKey(ci.email);
+    if (!emailKey) continue;
+    upsert({
+      email: emailKey,
+      displayName: clampString(ci.name, 120, 'Clinical Instructor'),
+      role: 'Proctor',
+      clinicalRole: 'CLINICAL_INSTRUCTOR',
+      portalRecordId: sanitizeDocId(ci.id, 64),
+      cohort: ci.assignedCohorts?.[0] ? clampString(ci.assignedCohorts[0], 80) : undefined,
+      status: ci.archived ? 'archived' : 'active',
+      priority: 3,
+    });
+  }
+
+  // Priority 4: Proctors
+  for (const p of roster.proctors || []) {
+    const emailKey = normalizeEmailKey(p.email);
+    if (!emailKey) continue;
+    const siteIds = (
+      p.assignedSiteIds && p.assignedSiteIds.length > 0
+        ? p.assignedSiteIds
+        : p.assignedSiteId
+        ? [p.assignedSiteId]
+        : []
+    )
+      .map((id) => clampString(id, 64))
+      .filter(Boolean)
+      .slice(0, 25);
+    upsert({
+      email: emailKey,
+      displayName: clampString(p.name, 120, 'Proctor'),
+      role: 'Proctor',
+      clinicalRole: clampString(p.role || 'SITE_PROCTOR', 64),
+      portalRecordId: sanitizeDocId(p.id, 64),
+      assignedSiteCode: p.assignedSiteId ? clampString(p.assignedSiteId, 32) : undefined,
+      assignedSiteIds: siteIds.length > 0 ? siteIds : undefined,
+      status: p.archived ? 'archived' : 'active',
+      priority: 4,
+    });
+  }
+
+  // Priority 5: Program Admins
+  for (const a of roster.adminUsers || []) {
+    const emailKey = normalizeEmailKey(a.email);
+    if (!emailKey) continue;
+    upsert({
+      email: emailKey,
+      displayName: clampString(a.name, 120, 'Program Admin'),
+      role: 'Admin',
+      clinicalRole: 'ADMIN',
+      portalRecordId: sanitizeDocId(a.id, 64),
+      cohort: 'Administration',
+      assignedSiteCode: 'ALL',
+      status: a.archived ? 'archived' : 'active',
+      priority: 5,
+    });
+  }
+
+  try {
+    const existingSnap = await getDocs(collection(db, 'provisionedUsers'));
+    const existingIds = new Set<string>();
+    existingSnap.forEach((d) => existingIds.add(d.id));
+
+    const writes: Promise<void>[] = [];
+
+    // Upsert all active/archived roster members
+    desired.forEach((rec, emailKey) => {
+      const refDoc = doc(db, 'provisionedUsers', emailKey);
+      const baseFields: Record<string, unknown> = {
+        email: emailKey,
+        displayName: rec.displayName,
+        role: rec.role,
+        clinicalRole: rec.clinicalRole,
+        portalRecordId: rec.portalRecordId,
+        status: rec.status,
+        updatedByUid: safeUid,
+        updatedAt: serverTimestamp(),
+      };
+      if (rec.cohort) baseFields.cohort = rec.cohort;
+      if (rec.assignedSiteCode) baseFields.assignedSiteCode = rec.assignedSiteCode;
+      if (rec.assignedSiteIds && rec.assignedSiteIds.length > 0) {
+        baseFields.assignedSiteIds = rec.assignedSiteIds;
+      }
+
+      if (existingIds.has(emailKey)) {
+        writes.push(updateDoc(refDoc, baseFields));
+      } else {
+        writes.push(
+          setDoc(refDoc, {
+            ...baseFields,
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+    });
+
+    // Remove deleted non-bootstrapped emails from provisionedUsers
+    existingIds.forEach((emailKey) => {
+      if (!desired.has(emailKey) && !isBootstrappedAdminEmail(emailKey)) {
+        writes.push(deleteDoc(doc(db, 'provisionedUsers', emailKey)));
+      }
+    });
+
+    await Promise.all(writes);
+  } catch (error) {
+    console.error('Failed to sync provisionedUsers directory:', error);
+  }
+}
+
+/**
+ * Loads the shared organization workspace (`/orgWorkspaces/default/modules`).
+ * If an Admin signs in for the first time after upgrading from legacy per-UID
+ * `/workspaces/{uid}/modules`, automatically migrates existing modules and seeds
+ * `/provisionedUsers/{email}` with zero data loss.
+ */
+export async function loadWorkspaceModules(
+  uid: string,
+  isAdminAccount = false
+): Promise<{
   modules: Partial<Record<WorkspaceModuleKey, Record<string, unknown>>>;
   existingKeys: Set<WorkspaceModuleKey>;
 }> {
   const safeUid = sanitizeDocId(uid, 128);
-  const path = `workspaces/${safeUid}/modules`;
+  const orgRootRef = doc(db, 'orgWorkspaces', ORG_WORKSPACE_ID);
+  const orgModulesCol = collection(db, 'orgWorkspaces', ORG_WORKSPACE_ID, 'modules');
+  const path = `orgWorkspaces/${ORG_WORKSPACE_ID}/modules`;
+
   try {
-    const q = query(
-      collection(db, 'workspaces', safeUid, 'modules'),
-      where('ownerUid', '==', safeUid),
-      limit(10)
-    );
-    const snap = await getDocs(q);
+    let rootSnap = await getDoc(orgRootRef);
     const modules: Partial<Record<WorkspaceModuleKey, Record<string, unknown>>> = {};
     const existingKeys = new Set<WorkspaceModuleKey>();
-    snap.forEach((docSnap) => {
-      const key = docSnap.id as WorkspaceModuleKey;
-      const raw = docSnap.data();
-      if (raw && typeof raw.data === 'object' && raw.data !== null) {
-        modules[key] = raw.data as Record<string, unknown>;
-        existingKeys.add(key);
+
+    if (!rootSnap.exists() && isAdminAccount) {
+      // Create shared organization root document
+      await setDoc(orgRootRef, {
+        orgId: ORG_WORKSPACE_ID,
+        updatedByUid: safeUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      rootSnap = await getDoc(orgRootRef);
+
+      // Zero-data-loss migration from legacy per-UID workspace if present
+      try {
+        const legacySnap = await getDocs(
+          query(
+            collection(db, 'workspaces', safeUid, 'modules'),
+            where('ownerUid', '==', safeUid),
+            limit(10)
+          )
+        );
+        const migrationWrites: Promise<void>[] = [];
+        legacySnap.forEach((docSnap) => {
+          const key = docSnap.id as WorkspaceModuleKey;
+          const raw = docSnap.data();
+          if (
+            ALL_WORKSPACE_MODULE_KEYS.includes(key) &&
+            raw &&
+            typeof raw.data === 'object' &&
+            raw.data !== null
+          ) {
+            const cleaned = stripUndefinedDeep(raw.data as Record<string, unknown>);
+            modules[key] = cleaned;
+            existingKeys.add(key);
+            migrationWrites.push(
+              setDoc(doc(db, 'orgWorkspaces', ORG_WORKSPACE_ID, 'modules', key), {
+                orgId: ORG_WORKSPACE_ID,
+                moduleKey: key,
+                data: cleaned,
+                updatedByUid: safeUid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+        });
+        if (migrationWrites.length > 0) {
+          await Promise.all(migrationWrites);
+        }
+      } catch (migErr) {
+        console.warn('Legacy workspace migration skipped:', migErr);
       }
-    });
+    }
+
+    if (rootSnap.exists()) {
+      const snap = await getDocs(query(orgModulesCol, limit(10)));
+      snap.forEach((docSnap) => {
+        const key = docSnap.id as WorkspaceModuleKey;
+        const raw = docSnap.data();
+        if (raw && typeof raw.data === 'object' && raw.data !== null) {
+          modules[key] = raw.data as Record<string, unknown>;
+          existingKeys.add(key);
+        }
+      });
+
+      // Ensure all 7 module documents exist (Admin initializes missing ones so
+      // Students and Proctors can immediately update allowed operational modules)
+      if (isAdminAccount) {
+        const initWrites: Promise<void>[] = [];
+        for (const key of ALL_WORKSPACE_MODULE_KEYS) {
+          if (!existingKeys.has(key)) {
+            initWrites.push(
+              setDoc(doc(db, 'orgWorkspaces', ORG_WORKSPACE_ID, 'modules', key), {
+                orgId: ORG_WORKSPACE_ID,
+                moduleKey: key,
+                data: {},
+                updatedByUid: safeUid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              }).then(() => {
+                existingKeys.add(key);
+              })
+            );
+          }
+        }
+        if (initWrites.length > 0) {
+          await Promise.all(initWrites);
+        }
+      }
+    }
+
     return { modules, existingKeys };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -238,24 +632,31 @@ export async function saveWorkspaceModule(
   uid: string,
   moduleKey: WorkspaceModuleKey,
   data: Record<string, unknown>,
-  existingKeys: Set<WorkspaceModuleKey>
+  existingKeys: Set<WorkspaceModuleKey>,
+  role: 'Student' | 'Proctor' | 'Admin' = 'Admin'
 ): Promise<void> {
+  if (!canRoleWriteOrgModule(role, moduleKey)) {
+    return;
+  }
+
   const safeUid = sanitizeDocId(uid, 128);
-  const docRef = doc(db, 'workspaces', safeUid, 'modules', moduleKey);
-  const path = `workspaces/${safeUid}/modules/${moduleKey}`;
+  const docRef = doc(db, 'orgWorkspaces', ORG_WORKSPACE_ID, 'modules', moduleKey);
+  const path = `orgWorkspaces/${ORG_WORKSPACE_ID}/modules/${moduleKey}`;
   const cleanedData = stripUndefinedDeep(data);
 
   try {
     if (existingKeys.has(moduleKey)) {
       await updateDoc(docRef, {
         data: cleanedData,
+        updatedByUid: safeUid,
         updatedAt: serverTimestamp(),
       });
-    } else {
+    } else if (role === 'Admin') {
       await setDoc(docRef, {
-        ownerUid: safeUid,
+        orgId: ORG_WORKSPACE_ID,
         moduleKey,
         data: cleanedData,
+        updatedByUid: safeUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

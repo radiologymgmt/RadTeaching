@@ -41,6 +41,10 @@ import { RadManagementLogo } from './components/RadManagementLogo';
 import { StudentAbsenceModal } from './components/StudentAbsenceModal';
 import { TrainingVideosModal } from './components/TrainingVideosModal';
 import {
+  EmailPasswordAuthForm,
+  ProvisioningBlockedCard,
+} from './components/EmailPasswordAuthForm';
+import {
   ALARA_LEVEL_1_THRESHOLD_MREM,
   CLINICAL_SITES,
   COVERING_TECHNOLOGISTS,
@@ -174,10 +178,12 @@ import {
   loadQuizAttemptsFromCloud,
   loadQuizQuestionsFromCloud,
   loadWorkspaceModules,
+  ProvisioningError,
   saveQuizAttemptToCloud,
   saveQuizQuestionToCloud,
   saveWorkspaceModule,
   syncCompetencyLogToCloud,
+  syncProvisionedUsersFromRoster,
   uploadClinicalDocumentToCloud,
   WorkspaceModuleKey,
 } from './lib/clinicalPersistence';
@@ -240,6 +246,11 @@ export default function App() {
   const [isAdminAccount, setIsAdminAccount] = useState(false);
   const [cloudHydrated, setCloudHydrated] = useState(false);
   const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
+  const [provisioningBlock, setProvisioningBlock] = useState<{
+    email: string;
+    reason: 'not_provisioned' | 'archived';
+  } | null>(null);
+  const [authRefreshTick, setAuthRefreshTick] = useState(0);
   const existingModuleKeysRef = useRef<Set<WorkspaceModuleKey>>(new Set());
   const lastSavedHashesRef = useRef<Record<string, string>>({});
 
@@ -950,12 +961,13 @@ export default function App() {
       }
 
       setFirebaseUser(user);
+      setProvisioningBlock(null);
       try {
         const { profile, isAdminAccount: adminFlag } = await ensureCloudUserAccount(user);
         if (!active) return;
         setIsAdminAccount(adminFlag);
 
-        const { modules, existingKeys } = await loadWorkspaceModules(user.uid);
+        const { modules, existingKeys } = await loadWorkspaceModules(user.uid, adminFlag);
         if (!active) return;
         existingModuleKeysRef.current = existingKeys;
 
@@ -976,6 +988,18 @@ export default function App() {
         if (roster?.clinicalInstructors) setClinicalInstructors(roster.clinicalInstructors);
         if (roster?.siteStaffTechs) setSiteStaffTechs(roster.siteStaffTechs);
         if (roster?.clinicalSites) setClinicalSites(roster.clinicalSites);
+
+        // When an Admin signs in, guarantee the authoritative /provisionedUsers directory
+        // mirrors all current Students, Proctors, Admins, Clinical Instructors & Site Techs
+        if (adminFlag) {
+          void syncProvisionedUsersFromRoster(user.uid, {
+            students: roster?.students || students,
+            proctors: roster?.proctors || proctors,
+            adminUsers: roster?.adminUsers || adminUsers,
+            clinicalInstructors: roster?.clinicalInstructors || clinicalInstructors,
+            siteStaffTechs: roster?.siteStaffTechs || siteStaffTechs,
+          });
+        }
 
         const schedulesMod = modules.schedules as
           | {
@@ -1156,16 +1180,56 @@ export default function App() {
             ? 'proctor'
             : 'student';
         const baseTemplate = DEMO_USERS[baseDemoRoleKey];
+        const normalizedEmail = (user.email || '').trim().toLowerCase();
+        const hydratedStudents = roster?.students || students;
+        const hydratedProctors = roster?.proctors || proctors;
+        const matchedStudent = hydratedStudents.find(
+          (s) =>
+            (s.email && s.email.trim().toLowerCase() === normalizedEmail) ||
+            s.id === profile.portalRecordId
+        );
+        const matchedProctor = hydratedProctors.find(
+          (p) =>
+            (p.email && p.email.trim().toLowerCase() === normalizedEmail) ||
+            p.id === profile.portalRecordId
+        );
+        const resolvedId =
+          profile.role === 'Student'
+            ? matchedStudent?.id || profile.portalRecordId || user.uid
+            : profile.role === 'Proctor'
+            ? matchedProctor?.id || profile.portalRecordId || user.uid
+            : profile.portalRecordId || baseTemplate.id;
+        const resolvedDisplayName =
+          (profile.role === 'Student' ? matchedStudent?.name : matchedProctor?.name) ||
+          profile.displayName ||
+          user.displayName ||
+          baseTemplate.name;
+
         setCurrentUser({
           ...baseTemplate,
-          name: profile.displayName || user.displayName || baseTemplate.name,
-          shortName: (profile.displayName || user.displayName || baseTemplate.name).split(' ')[0],
+          id: resolvedId,
+          name: resolvedDisplayName,
+          shortName: resolvedDisplayName.split(' ')[0],
           email: user.email || baseTemplate.email,
           role: profile.role,
+          clinicalRole: (profile.clinicalRole as ClinicalRoleCode) || baseTemplate.clinicalRole,
+          cohort: matchedStudent?.cohort || profile.cohort || baseTemplate.cohort,
+          assignedSiteCode:
+            profile.assignedSiteCode ||
+            matchedStudent?.assignedSiteId ||
+            matchedProctor?.assignedSiteId ||
+            baseTemplate.assignedSiteCode,
         });
         setActiveTab(getDefaultTabForRole(profile.role));
         setCloudHydrated(true);
       } catch (err) {
+        if (err instanceof ProvisioningError) {
+          setProvisioningBlock({ email: err.email, reason: err.reason });
+          setCurrentUser(null);
+          setIsAdminAccount(false);
+          setCloudHydrated(false);
+          return;
+        }
         console.error('Firebase hydration error:', err);
         triggerToast('Signed in, but could not sync cloud workspace. Please refresh.', 'error');
       } finally {
@@ -1177,7 +1241,7 @@ export default function App() {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [authRefreshTick]);
 
   // Debounced Firestore Persistence (only writes modules whose content changed, >= 1.5s debounce)
   useEffect(() => {
@@ -1230,6 +1294,9 @@ export default function App() {
     };
 
     const timer = window.setTimeout(() => {
+      const effectiveAccountRole: 'Student' | 'Proctor' | 'Admin' = isAdminAccount
+        ? 'Admin'
+        : currentUser?.role || 'Student';
       (Object.keys(snapshots) as WorkspaceModuleKey[]).forEach((modKey) => {
         const serialized = JSON.stringify(snapshots[modKey]);
         if (lastSavedHashesRef.current[modKey] === serialized) return;
@@ -1238,10 +1305,20 @@ export default function App() {
           uid,
           modKey,
           snapshots[modKey],
-          existingModuleKeysRef.current
+          existingModuleKeysRef.current,
+          effectiveAccountRole
         ).catch((err) => {
           console.error(`Firestore save failed for module "${modKey}":`, err);
         });
+        if (modKey === 'roster' && isAdminAccount) {
+          void syncProvisionedUsersFromRoster(uid, {
+            students,
+            proctors,
+            adminUsers,
+            clinicalInstructors,
+            siteStaffTechs,
+          });
+        }
       });
     }, 1500);
 
@@ -1397,15 +1474,21 @@ export default function App() {
     });
   }, [examSearchQuery, selectedRegionFilter]);
 
-  // Primary Student's Own Logs & Assessments (Maya Lin STU-2027-04)
+  // Active Student & Proctor IDs (strictly tied to signed-in user; falls back to demo record for Admin preview)
+  const activeStudentId =
+    currentUser?.role === 'Student' ? currentUser.id : DEMO_USERS.student.id;
+  const activeProctorId =
+    currentUser?.role === 'Proctor' ? currentUser.id : DEMO_USERS.proctor.id;
+
+  // Primary Student's Own Logs & Assessments
   const primaryStudentLogs = useMemo(
-    () => logs.filter((l) => l.studentId === DEMO_USERS.student.id),
-    [logs]
+    () => logs.filter((l) => l.studentId === activeStudentId),
+    [logs, activeStudentId]
   );
 
   const primaryStudentAssessments = useMemo(
-    () => assessments.filter((a) => a.studentId === DEMO_USERS.student.id),
-    [assessments]
+    () => assessments.filter((a) => a.studentId === activeStudentId),
+    [assessments, activeStudentId]
   );
 
   // Computed Clinical Compliance Metrics (for Maya Lin)
@@ -1451,7 +1534,7 @@ export default function App() {
     const proc = RADIOLOGY_EXAMS.find((p) => p.id === selectedProcId);
     // Strict Active Check-In Site Lock: if checked in via geofence, enforce checked-in site
     const activeStudentShift = attendanceRecords.find(
-      (r) => r.studentId === DEMO_USERS.student.id && r.status === 'Active'
+      (r) => r.studentId === activeStudentId && r.status === 'Active'
     );
     const effectiveSiteId = activeStudentShift ? activeStudentShift.siteId : selectedSiteId;
     const site = clinicalSites.find((s) => s.id === effectiveSiteId);
@@ -1463,7 +1546,7 @@ export default function App() {
 
     const effectiveStudentLabMap = {
       ...labClearedRegions,
-      ...(studentLabOverrides[DEMO_USERS.student.id] || {}),
+      ...(studentLabOverrides[activeStudentId] || {}),
     };
     if (effectiveStudentLabMap[proc.region] === false) {
       triggerToast(
@@ -6072,50 +6155,67 @@ export default function App() {
             {renderThemeToggle()}
           </div>
 
-          <div className="w-full max-w-md mx-auto my-auto space-y-6">
+          <div className="w-full max-w-md mx-auto my-auto space-y-5">
             <div>
               <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Sign In to Portal</h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-                Sign in with your verified Google account to access your RadTeaching workspace.
+                Sign in with Google or any provisioned organization email (hospital, college, Microsoft 365, or personal).
               </p>
             </div>
 
-            {/* Live Firebase Google Account Sign-In */}
-            <button
-              type="button"
-              disabled={!authReady || isGoogleAuthBusy}
-              onClick={handleGoogleSignIn}
-              className="w-full min-h-[48px] px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-[#041434] dark:hover:bg-[#061d4a] border-2 border-sky-500/60 dark:border-sky-400/60 text-slate-900 dark:text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-60"
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-                />
-              </svg>
-              <span>
-                {!authReady
-                  ? 'Checking session...'
-                  : isGoogleAuthBusy
-                  ? 'Connecting to Firebase...'
-                  : 'Continue with Google Account'}
-              </span>
-            </button>
+            {provisioningBlock ? (
+              <ProvisioningBlockedCard
+                email={provisioningBlock.email}
+                reason={provisioningBlock.reason}
+                onSignOut={() => setProvisioningBlock(null)}
+              />
+            ) : (
+              <>
+                {/* Live Firebase Google Account Sign-In */}
+                <button
+                  type="button"
+                  disabled={!authReady || isGoogleAuthBusy}
+                  onClick={handleGoogleSignIn}
+                  className="w-full min-h-[48px] px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-[#041434] dark:hover:bg-[#061d4a] border-2 border-sky-500/60 dark:border-sky-400/60 text-slate-900 dark:text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                    />
+                  </svg>
+                  <span>
+                    {!authReady
+                      ? 'Checking session...'
+                      : isGoogleAuthBusy
+                      ? 'Connecting to Firebase...'
+                      : 'Continue with Google Account'}
+                  </span>
+                </button>
 
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#041434]/80 border border-slate-200 dark:border-sky-400/20 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Authentication is required for all Student, Proctor, and Program Administrator portals. Role permissions are enforced automatically by your verified account profile.
+                {/* Universal Organization Email & Password Sign-In / First-Time Setup */}
+                <EmailPasswordAuthForm
+                  disabled={!authReady || isGoogleAuthBusy}
+                  onSuccessMessage={(msg) => triggerToast(msg)}
+                  onVerifiedRefresh={() => setAuthRefreshTick((t) => t + 1)}
+                />
+              </>
+            )}
+
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#041434]/80 border border-slate-200 dark:border-sky-400/20 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Accounts provisioned under <strong>User Creation</strong> automatically load their assigned Student, Proctor, or Admin role upon verified sign-in.
             </div>
           </div>
 
@@ -6139,15 +6239,15 @@ export default function App() {
 
   // Geolocation Rotation & Attendance Projections
   const studentAssignment = rotationAssignments.find(
-    (a) => a.studentId === DEMO_USERS.student.id && a.active
+    (a) => a.studentId === activeStudentId && a.active
   );
   const studentAssignedSite = clinicalSites.find((s) => s.id === studentAssignment?.siteId);
-  const studentShifts = attendanceRecords.filter((r) => r.studentId === DEMO_USERS.student.id);
+  const studentShifts = attendanceRecords.filter((r) => r.studentId === activeStudentId);
   const studentActiveShift = studentShifts.find((r) => r.status === 'Active');
   const studentLatestShift = studentShifts[0];
   const studentHourBank = computeClinicalHourBank(studentShifts);
   const primaryStudentMakeUpRequests = makeUpRequests.filter(
-    (m) => m.studentId === DEMO_USERS.student.id
+    (m) => m.studentId === activeStudentId
   );
 
   const proctorAttendanceRecords = attendanceRecords.filter((r) => r.proctorId === currentUser.id);
@@ -6158,31 +6258,31 @@ export default function App() {
 
   // Student-Scoped Clinical Modules & Admin Alert Counters
   const primaryStudentPracticeCases = practiceCases.filter(
-    (p) => p.studentId === DEMO_USERS.student.id
+    (p) => p.studentId === activeStudentId
   );
   const primaryStudentDosimetry = dosimetryReadings.filter(
-    (d) => d.studentId === DEMO_USERS.student.id
+    (d) => d.studentId === activeStudentId
   );
   const primaryStudentOnboarding = onboardingCredentials.filter(
-    (c) => c.studentId === DEMO_USERS.student.id
+    (c) => c.studentId === activeStudentId
   );
   const primaryStudentAssignedSurveys = surveyAssignments.filter(
-    (s) => s.studentId === DEMO_USERS.student.id && s.assigned
+    (s) => s.studentId === activeStudentId && s.assigned
   );
   const primaryStudentWishlist = studentWishlists.find(
-    (w) => w.studentId === DEMO_USERS.student.id
+    (w) => w.studentId === activeStudentId
   );
   const primaryStudentIncidents = incidentReports.filter(
-    (i) => i.reportedById === DEMO_USERS.student.id
+    (i) => i.reportedById === activeStudentId
   );
   const primaryStudentSelfEvaluations = studentSelfEvaluations.filter(
-    (e) => e.studentId === DEMO_USERS.student.id
+    (e) => e.studentId === activeStudentId
   );
   const unreadInAppProctorCount = proctorInAppAlerts.filter((a) => {
-    if (a.deletedByUserIds?.[DEMO_USERS.proctor.id]) return false;
-    if (a.readByUserIds?.[DEMO_USERS.proctor.id]) return false;
+    if (a.deletedByUserIds?.[activeProctorId]) return false;
+    if (a.readByUserIds?.[activeProctorId]) return false;
     const isSentByProctor =
-      a.senderId === DEMO_USERS.proctor.id || (a.senderRole === 'Proctor' && !a.senderId);
+      a.senderId === activeProctorId || (a.senderRole === 'Proctor' && !a.senderId);
     if (isSentByProctor) return false;
     return a.unread;
   }).length;
@@ -6192,7 +6292,7 @@ export default function App() {
   );
   const effectiveStudentLabRegions = {
     ...labClearedRegions,
-    ...(studentLabOverrides[DEMO_USERS.student.id] || {}),
+    ...(studentLabOverrides[activeStudentId] || {}),
   };
   const topPendingStudentLog = primaryStudentLogs.find((l) => l.status === 'Pending Proctor');
 
@@ -6579,7 +6679,7 @@ export default function App() {
         isOpen={qrFastPassOpen}
         onClose={() => setQrFastPassOpen(false)}
         topPendingLog={topPendingStudentLog}
-        studentName={DEMO_USERS.student.name}
+        studentName={currentUser.role === 'Student' ? currentUser.name : DEMO_USERS.student.name}
         onVerifyWithPin={handleQrFastPassVerify}
       />
       <StudentAbsenceModal
