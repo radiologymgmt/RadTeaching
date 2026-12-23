@@ -169,7 +169,13 @@ import {
   CreateStudentFullPayload,
   UserCreationCategory,
 } from './components/AdminUserCreationPanel';
-import { auth, googleProvider } from './lib/firebase';
+import {
+  auth,
+  buildSyntheticTestEmail,
+  formatDisplayLogin,
+  googleProvider,
+  provisionDirectPasswordAuthAccount,
+} from './lib/firebase';
 import {
   appendAuditEventToCloud,
   deleteQuizQuestionFromCloud,
@@ -185,6 +191,7 @@ import {
   syncCompetencyLogToCloud,
   syncProvisionedUsersFromRoster,
   uploadClinicalDocumentToCloud,
+  upsertProvisionedUserImmediate,
   WorkspaceModuleKey,
 } from './lib/clinicalPersistence';
 
@@ -248,7 +255,7 @@ export default function App() {
   const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
   const [provisioningBlock, setProvisioningBlock] = useState<{
     email: string;
-    reason: 'not_provisioned' | 'archived';
+    reason: 'not_provisioned' | 'archived' | 'not_verified';
   } | null>(null);
   const [authRefreshTick, setAuthRefreshTick] = useState(0);
   const adminOwnProfileRef = useRef<DemoUser | null>(null);
@@ -462,7 +469,7 @@ export default function App() {
       details,
     };
     setAuditLogs((prev) => [createdEvent, ...prev]);
-    if (firebaseUser?.emailVerified) {
+    if (firebaseUser && cloudHydrated) {
       void appendAuditEventToCloud(firebaseUser.uid, createdEvent).catch((err) => {
         console.error('Audit Firestore sync error:', err);
       });
@@ -950,7 +957,7 @@ export default function App() {
     void getRedirectResult(auth).catch(() => {});
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
-      if (!user || !user.emailVerified) {
+      if (!user) {
         setFirebaseUser(null);
         setCurrentUser(null);
         setIsAdminAccount(false);
@@ -1257,7 +1264,7 @@ export default function App() {
 
   // Debounced Firestore Persistence (only writes modules whose content changed, >= 1.5s debounce)
   useEffect(() => {
-    if (!authReady || !firebaseUser?.emailVerified || !cloudHydrated) return;
+    if (!authReady || !firebaseUser || !cloudHydrated) return;
 
     const uid = firebaseUser.uid;
     const snapshots: Record<WorkspaceModuleKey, Record<string, unknown>> = {
@@ -1790,7 +1797,7 @@ export default function App() {
     };
 
     setLogs([newLog, ...logs]);
-    if (firebaseUser?.emailVerified) {
+    if (firebaseUser && cloudHydrated) {
       void syncCompetencyLogToCloud(firebaseUser.uid, newLog).catch((err) => {
         console.error('Competency Firestore sync error:', err);
       });
@@ -3188,6 +3195,55 @@ export default function App() {
     triggerToast(`Clinical site "${newSite.name}" (${newSite.code}) created (${radiusFeet} ft geofence).`);
   };
 
+  // Helper: Create direct Firebase Auth Email/Password login in-app (no verification email sent)
+  // via secondary FirebaseApp so the Admin stays logged in, and bind authUid immediately in Firestore.
+  const provisionDirectTestLogin = (opts: {
+    email: string;
+    initialPassword?: string;
+    displayName: string;
+    role: 'Student' | 'Proctor' | 'Admin';
+    clinicalRole: string;
+    portalRecordId: string;
+    cohort?: string;
+    assignedSiteCode?: string;
+    assignedSiteIds?: string[];
+    onAuthUidCreated: (uid: string) => void;
+  }) => {
+    const pwd = opts.initialPassword?.trim();
+    if (!pwd || !firebaseUser) return;
+    const displayLogin = formatDisplayLogin(opts.email);
+    void provisionDirectPasswordAuthAccount(opts.email, pwd, opts.displayName)
+      .then(async (createdUid) => {
+        opts.onAuthUidCreated(createdUid);
+        await upsertProvisionedUserImmediate(firebaseUser.uid, {
+          email: opts.email,
+          displayName: opts.displayName,
+          role: opts.role,
+          clinicalRole: opts.clinicalRole,
+          portalRecordId: opts.portalRecordId,
+          cohort: opts.cohort,
+          assignedSiteCode: opts.assignedSiteCode,
+          assignedSiteIds: opts.assignedSiteIds,
+          authUid: createdUid,
+        });
+        triggerToast(
+          `Direct password login ready for ${opts.displayName} (${displayLogin}) — no verification email required.`
+        );
+      })
+      .catch((err: unknown) => {
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/email-already-in-use') {
+          triggerToast(
+            `${displayLogin} already has a password login. Use a different username or keep the existing password.`,
+            'error'
+          );
+        } else {
+          const msg = err instanceof Error ? err.message : 'Unable to create in-app password.';
+          triggerToast(`Password provisioning note: ${msg}`, 'error');
+        }
+      });
+  };
+
   // App Configuration → User Creation: Full Student, Multi-Site Proctor, Admin, Instructor, Site Staff Tech
   const handleCreateStudentFull = (payload: CreateStudentFullPayload) => {
     if (!currentUser) return;
@@ -3196,11 +3252,16 @@ export default function App() {
     const proctor = isPending ? undefined : proctors.find((p) => p.id === payload.assignedProctorId);
 
     const nextNum = 4 + students.length + 1;
+    const newId = `STU-2027-${String(nextNum).padStart(2, '0')}`;
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : buildSyntheticTestEmail(payload.loginUsername || payload.name, newId);
     const newStudent: StudentProfile = {
-      id: `STU-2027-${String(nextNum).padStart(2, '0')}`,
+      id: newId,
       isNumber: payload.isNumber,
       name: payload.name,
-      email: payload.email,
+      email: resolvedEmail,
+      loginUsername: payload.loginUsername || undefined,
       phone: payload.phone,
       address: payload.address,
       cohort: payload.cohort,
@@ -3212,6 +3273,21 @@ export default function App() {
     };
 
     setStudents((prev) => [newStudent, ...prev]);
+
+    provisionDirectTestLogin({
+      email: resolvedEmail,
+      initialPassword: payload.initialPassword,
+      displayName: newStudent.name,
+      role: 'Student',
+      clinicalRole: 'STUDENT',
+      portalRecordId: newStudent.id,
+      cohort: newStudent.cohort,
+      assignedSiteCode: newStudent.assignedSiteId,
+      assignedSiteIds: [newStudent.assignedSiteId],
+      onAuthUidCreated: (uid) => {
+        setStudents((prev) => prev.map((s) => (s.id === newStudent.id ? { ...s, authUid: uid } : s)));
+      },
+    });
 
     if (!isPending && site && payload.createRotation && payload.assignedDays.length > 0) {
       const newRotation: SiteRotationAssignment = {
@@ -3270,10 +3346,15 @@ export default function App() {
     const roleCode: ClinicalRoleCode =
       payload.proctorCategory === 'Internal Proctor' ? 'STAFF_PROCTOR' : 'SITE_PROCTOR';
 
+    const newId = `PRC-${109 + proctors.length + 1}`;
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : buildSyntheticTestEmail(payload.loginUsername || payload.name, newId);
     const newProctor: ProctorProfile = {
-      id: `PRC-${109 + proctors.length + 1}`,
+      id: newId,
       name: payload.name,
-      email: payload.email,
+      email: resolvedEmail,
+      loginUsername: payload.loginUsername || undefined,
       phone: payload.phone || undefined,
       proctorCategory: payload.proctorCategory,
       role: roleCode,
@@ -3285,6 +3366,19 @@ export default function App() {
     };
 
     setProctors((prev) => [newProctor, ...prev]);
+    provisionDirectTestLogin({
+      email: resolvedEmail,
+      initialPassword: payload.initialPassword,
+      displayName: newProctor.name,
+      role: 'Proctor',
+      clinicalRole: roleCode,
+      portalRecordId: newProctor.id,
+      assignedSiteCode: primarySite.id,
+      assignedSiteIds: resolvedSiteIds,
+      onAuthUidCreated: (uid) => {
+        setProctors((prev) => prev.map((p) => (p.id === newProctor.id ? { ...p, authUid: uid } : p)));
+      },
+    });
     appendAudit(
       currentUser.name,
       currentUser.role,
@@ -3297,10 +3391,15 @@ export default function App() {
 
   const handleCreateAdminUser = (payload: CreateAdminUserPayload) => {
     if (!currentUser) return;
+    const newId = `ADM-${String(adminUsers.length + 1).padStart(3, '0')}`;
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : buildSyntheticTestEmail(payload.loginUsername || payload.name, newId);
     const created: AdminUserProfile = {
-      id: `ADM-${String(adminUsers.length + 1).padStart(3, '0')}`,
+      id: newId,
       name: payload.name,
-      email: payload.email,
+      email: resolvedEmail,
+      loginUsername: payload.loginUsername || undefined,
       phone: payload.phone || undefined,
       title: payload.title,
       department: payload.department,
@@ -3308,22 +3407,40 @@ export default function App() {
       createdAt: new Date().toISOString().slice(0, 10),
     };
     setAdminUsers((prev) => [created, ...prev]);
+    provisionDirectTestLogin({
+      email: resolvedEmail,
+      initialPassword: payload.initialPassword,
+      displayName: created.name,
+      role: 'Admin',
+      clinicalRole: 'ADMIN',
+      portalRecordId: created.id,
+      cohort: 'Administration',
+      assignedSiteCode: 'ALL',
+      onAuthUidCreated: (uid) => {
+        setAdminUsers((prev) => prev.map((a) => (a.id === created.id ? { ...a, authUid: uid } : a)));
+      },
+    });
     appendAudit(
       currentUser.name,
       currentUser.role,
       'ADMIN_USER_CREATED',
       `${created.name} (${created.id})`,
-      `Email: ${created.email} | Title: ${created.title} | Dept: ${created.department}`
+      `Login: ${formatDisplayLogin(created.email)} | Title: ${created.title} | Dept: ${created.department}`
     );
-    triggerToast(`Admin account "${created.name}" (${created.email}) created.`);
+    triggerToast(`Admin account "${created.name}" (${formatDisplayLogin(created.email)}) created.`);
   };
 
   const handleCreateClinicalInstructor = (payload: CreateClinicalInstructorPayload) => {
     if (!currentUser) return;
+    const newId = `INS-${String(clinicalInstructors.length + 101)}`;
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : buildSyntheticTestEmail(payload.loginUsername || payload.name, newId);
     const created: ClinicalInstructorProfile = {
-      id: `INS-${String(clinicalInstructors.length + 101)}`,
+      id: newId,
       name: payload.name,
-      email: payload.email,
+      email: resolvedEmail,
+      loginUsername: payload.loginUsername || undefined,
       phone: payload.phone || undefined,
       title: payload.title,
       department: payload.department,
@@ -3333,12 +3450,26 @@ export default function App() {
       createdAt: new Date().toISOString().slice(0, 10),
     };
     setClinicalInstructors((prev) => [created, ...prev]);
+    provisionDirectTestLogin({
+      email: resolvedEmail,
+      initialPassword: payload.initialPassword,
+      displayName: created.name,
+      role: 'Proctor',
+      clinicalRole: 'CLINICAL_INSTRUCTOR',
+      portalRecordId: created.id,
+      cohort: created.assignedCohorts[0],
+      onAuthUidCreated: (uid) => {
+        setClinicalInstructors((prev) =>
+          prev.map((ins) => (ins.id === created.id ? { ...ins, authUid: uid } : ins))
+        );
+      },
+    });
     appendAudit(
       currentUser.name,
       currentUser.role,
       'CLINICAL_INSTRUCTOR_CREATED',
       `${created.name} (${created.id})`,
-      `Email: ${created.email} | Progress Review Cohorts: ${created.assignedCohorts.join(', ')}`
+      `Login: ${formatDisplayLogin(created.email)} | Progress Review Cohorts: ${created.assignedCohorts.join(', ')}`
     );
     triggerToast(`Clinical Instructor "${created.name}" created with student progress review access.`);
   };
@@ -3355,10 +3486,17 @@ export default function App() {
         ? siteIds.map((id) => clinicalSites.find((s) => s.id === id)?.code || id).join(', ')
         : primarySite?.name || 'Assigned Clinical Site';
 
+    const newId = `TECH-${Date.now().toString().slice(-4)}`;
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : payload.loginUsername || payload.initialPassword
+      ? buildSyntheticTestEmail(payload.loginUsername || payload.name, newId)
+      : undefined;
     const created: CoveringTechnologist = {
-      id: `TECH-${Date.now().toString().slice(-4)}`,
+      id: newId,
       name: payload.name,
-      email: payload.email || undefined,
+      email: resolvedEmail,
+      loginUsername: payload.loginUsername || undefined,
       phone: payload.phone || undefined,
       credentials: payload.credentials,
       siteId: primarySite?.id || siteIds[0] || 'SITE-NYU',
@@ -3368,6 +3506,22 @@ export default function App() {
       canSignOffStudies: true,
     };
     setSiteStaffTechs((prev) => [created, ...prev]);
+    if (resolvedEmail) {
+      provisionDirectTestLogin({
+        email: resolvedEmail,
+        initialPassword: payload.initialPassword,
+        displayName: created.name,
+        role: 'Proctor',
+        clinicalRole: 'STAFF_TECH',
+        portalRecordId: created.id,
+        assignedSiteIds: siteIds,
+        onAuthUidCreated: (uid) => {
+          setSiteStaffTechs((prev) =>
+            prev.map((t) => (t.id === created.id ? { ...t, authUid: uid } : t))
+          );
+        },
+      });
+    }
     appendAudit(
       currentUser.name,
       currentUser.role,
@@ -3388,13 +3542,18 @@ export default function App() {
     const site = isPending ? undefined : clinicalSites.find((s) => s.id === payload.assignedSiteId);
     const proctor = isPending ? undefined : proctors.find((p) => p.id === payload.assignedProctorId);
 
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : buildSyntheticTestEmail(payload.loginUsername || payload.name, payload.id);
+
     setStudents((prev) =>
       prev.map((s) =>
         s.id === payload.id
           ? {
               ...s,
               name: payload.name,
-              email: payload.email,
+              email: resolvedEmail,
+              loginUsername: payload.loginUsername || s.loginUsername,
               isNumber: payload.isNumber,
               phone: payload.phone,
               address: payload.address,
@@ -3408,6 +3567,20 @@ export default function App() {
           : s
       )
     );
+    provisionDirectTestLogin({
+      email: resolvedEmail,
+      initialPassword: payload.initialPassword,
+      displayName: payload.name,
+      role: 'Student',
+      clinicalRole: 'STUDENT',
+      portalRecordId: payload.id,
+      cohort: payload.cohort,
+      assignedSiteCode: site ? site.id : 'SITE-UNASSIGNED',
+      assignedSiteIds: [site ? site.id : 'SITE-UNASSIGNED'],
+      onAuthUidCreated: (uid) => {
+        setStudents((prev) => prev.map((s) => (s.id === payload.id ? { ...s, authUid: uid } : s)));
+      },
+    });
 
     if (isPending) {
       setRotationAssignments((prev) => prev.filter((r) => r.studentId !== payload.id));
@@ -3483,13 +3656,18 @@ export default function App() {
     const roleCode: ClinicalRoleCode =
       payload.proctorCategory === 'Internal Proctor' ? 'STAFF_PROCTOR' : 'SITE_PROCTOR';
 
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : buildSyntheticTestEmail(payload.loginUsername || payload.name, payload.id);
+
     setProctors((prev) =>
       prev.map((p) =>
         p.id === payload.id
           ? {
               ...p,
               name: payload.name,
-              email: payload.email,
+              email: resolvedEmail,
+              loginUsername: payload.loginUsername || p.loginUsername,
               phone: payload.phone || undefined,
               title: payload.title,
               proctorCategory: payload.proctorCategory,
@@ -3502,6 +3680,19 @@ export default function App() {
           : p
       )
     );
+    provisionDirectTestLogin({
+      email: resolvedEmail,
+      initialPassword: payload.initialPassword,
+      displayName: payload.name,
+      role: 'Proctor',
+      clinicalRole: roleCode,
+      portalRecordId: payload.id,
+      assignedSiteCode: primarySite?.id,
+      assignedSiteIds: resolvedSiteIds,
+      onAuthUidCreated: (uid) => {
+        setProctors((prev) => prev.map((p) => (p.id === payload.id ? { ...p, authUid: uid } : p)));
+      },
+    });
     appendAudit(
       currentUser.name,
       currentUser.role,
@@ -3514,13 +3705,17 @@ export default function App() {
 
   const handleUpdateAdminUser = (payload: CreateAdminUserPayload & { id: string }) => {
     if (!currentUser) return;
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : buildSyntheticTestEmail(payload.loginUsername || payload.name, payload.id);
     setAdminUsers((prev) =>
       prev.map((a) =>
         a.id === payload.id
           ? {
               ...a,
               name: payload.name,
-              email: payload.email,
+              email: resolvedEmail,
+              loginUsername: payload.loginUsername || a.loginUsername,
               phone: payload.phone || undefined,
               title: payload.title,
               department: payload.department,
@@ -3528,12 +3723,25 @@ export default function App() {
           : a
       )
     );
+    provisionDirectTestLogin({
+      email: resolvedEmail,
+      initialPassword: payload.initialPassword,
+      displayName: payload.name,
+      role: 'Admin',
+      clinicalRole: 'ADMIN',
+      portalRecordId: payload.id,
+      cohort: 'Administration',
+      assignedSiteCode: 'ALL',
+      onAuthUidCreated: (uid) => {
+        setAdminUsers((prev) => prev.map((a) => (a.id === payload.id ? { ...a, authUid: uid } : a)));
+      },
+    });
     appendAudit(
       currentUser.name,
       currentUser.role,
       'ADMIN_USER_UPDATED',
       `${payload.name} (${payload.id})`,
-      payload.email
+      formatDisplayLogin(resolvedEmail)
     );
     triggerToast(`Updated admin "${payload.name}".`);
   };
@@ -3542,13 +3750,17 @@ export default function App() {
     payload: CreateClinicalInstructorPayload & { id: string }
   ) => {
     if (!currentUser) return;
+    const resolvedEmail = payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : buildSyntheticTestEmail(payload.loginUsername || payload.name, payload.id);
     setClinicalInstructors((prev) =>
       prev.map((ins) =>
         ins.id === payload.id
           ? {
               ...ins,
               name: payload.name,
-              email: payload.email,
+              email: resolvedEmail,
+              loginUsername: payload.loginUsername || ins.loginUsername,
               phone: payload.phone || undefined,
               title: payload.title,
               department: payload.department,
@@ -3557,6 +3769,20 @@ export default function App() {
           : ins
       )
     );
+    provisionDirectTestLogin({
+      email: resolvedEmail,
+      initialPassword: payload.initialPassword,
+      displayName: payload.name,
+      role: 'Proctor',
+      clinicalRole: 'CLINICAL_INSTRUCTOR',
+      portalRecordId: payload.id,
+      cohort: payload.assignedCohorts[0],
+      onAuthUidCreated: (uid) => {
+        setClinicalInstructors((prev) =>
+          prev.map((ins) => (ins.id === payload.id ? { ...ins, authUid: uid } : ins))
+        );
+      },
+    });
     appendAudit(
       currentUser.name,
       currentUser.role,
@@ -5211,7 +5437,7 @@ export default function App() {
   }) => {
     if (!currentUser) return;
 
-    if (payload.file && firebaseUser?.emailVerified) {
+    if (payload.file && firebaseUser && cloudHydrated) {
       try {
         const { docItem, storageUploaded } = await uploadClinicalDocumentToCloud(
           firebaseUser.uid,
@@ -6346,6 +6572,7 @@ export default function App() {
                 email={provisioningBlock.email}
                 reason={provisioningBlock.reason}
                 onSignOut={() => setProvisioningBlock(null)}
+                onVerifiedRefresh={() => setAuthRefreshTick((t) => t + 1)}
               />
             ) : (
               <>

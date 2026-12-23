@@ -181,7 +181,7 @@ export const MobileApp: React.FC = () => {
   const [authBusy, setAuthBusy] = useState(false);
   const [provisioningBlock, setProvisioningBlock] = useState<{
     email: string;
-    reason: 'not_provisioned' | 'archived';
+    reason: 'not_provisioned' | 'archived' | 'not_verified';
   } | null>(null);
   const [authRefreshTick, setAuthRefreshTick] = useState(0);
   const adminOwnProfileRef = useRef<DemoUser | null>(null);
@@ -275,7 +275,7 @@ export const MobileApp: React.FC = () => {
       details,
     };
     setAuditLogs((prev) => [ev, ...prev]);
-    if (firebaseUser?.emailVerified) {
+    if (firebaseUser && cloudHydrated) {
       void appendAuditEventToCloud(firebaseUser.uid, ev).catch((err) =>
         console.error('Audit sync error:', err)
       );
@@ -287,7 +287,7 @@ export const MobileApp: React.FC = () => {
     let active = true;
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
-      if (!user || !user.emailVerified) {
+      if (!user) {
         setFirebaseUser(null);
         setCurrentUser(null);
         setIsAdminAccount(false);
@@ -516,7 +516,7 @@ export const MobileApp: React.FC = () => {
 
   // Register FCM Push Notifications once signed in
   useEffect(() => {
-    if (!firebaseUser?.emailVerified || !currentUser) return;
+    if (!firebaseUser || !cloudHydrated || !currentUser) return;
     let cleanup = () => {};
     void initPushNotifications({
       onToken: (token) => {
@@ -537,7 +537,7 @@ export const MobileApp: React.FC = () => {
 
   // Debounced Firestore persistence (queues automatically offline via persistentLocalCache)
   useEffect(() => {
-    if (!authReady || !firebaseUser?.emailVerified || !cloudHydrated) return;
+    if (!authReady || !firebaseUser || !cloudHydrated) return;
     const uid = firebaseUser.uid;
     const snapshots: Record<WorkspaceModuleKey, Record<string, unknown>> = {
       roster: { students, proctors, clinicalSites },
@@ -988,7 +988,7 @@ export const MobileApp: React.FC = () => {
     };
 
     setLogs((prev) => [newLog, ...prev]);
-    if (firebaseUser?.emailVerified) {
+    if (firebaseUser && cloudHydrated) {
       void syncCompetencyLogToCloud(firebaseUser.uid, newLog).catch((err) =>
         console.error('Competency cloud sync queued:', err)
       );
@@ -1156,6 +1156,7 @@ export const MobileApp: React.FC = () => {
               email={provisioningBlock.email}
               reason={provisioningBlock.reason}
               onSignOut={() => setProvisioningBlock(null)}
+              onVerifiedRefresh={() => setAuthRefreshTick((t) => t + 1)}
             />
           ) : (
             <>
@@ -1593,7 +1594,7 @@ export const MobileApp: React.FC = () => {
                   proctorAttested: decision === 'Verified',
                   proctorAttestTime: nowStr,
                 };
-                if (firebaseUser?.emailVerified) {
+                if (firebaseUser && cloudHydrated) {
                   void syncCompetencyLogToCloud(firebaseUser.uid, updated).catch(() => {});
                 }
                 return updated;

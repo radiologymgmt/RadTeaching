@@ -352,6 +352,8 @@ export type CoveringTechnologist = {
   siteName: string;
   role: string;
   canSignOffStudies?: boolean;
+  loginUsername?: string;
+  authUid?: string;
   archived?: boolean;
   archivedAt?: string;
 };
@@ -360,6 +362,8 @@ export type AdminUserProfile = {
   id: string;
   name: string;
   email: string;
+  loginUsername?: string;
+  authUid?: string;
   phone?: string;
   title: string;
   department?: string;
@@ -373,6 +377,8 @@ export type ClinicalInstructorProfile = {
   id: string;
   name: string;
   email: string;
+  loginUsername?: string;
+  authUid?: string;
   phone?: string;
   title: string;
   department?: string;
@@ -399,6 +405,8 @@ export type StudentProfile = {
   name: string;
   shortName?: string;
   email: string;
+  loginUsername?: string;
+  authUid?: string;
   phone?: string;
   address?: string;
   pendingAssignment?: boolean;
@@ -420,6 +428,8 @@ export type ProctorProfile = {
   name: string;
   shortName?: string;
   email: string;
+  loginUsername?: string;
+  authUid?: string;
   phone?: string;
   proctorCategory?: 'Site Employee' | 'Internal Proctor';
   archived?: boolean;

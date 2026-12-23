@@ -16,8 +16,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function hasEmailClaim() {
+      return isSignedIn() && ('email' in request.auth.token) && request.auth.token.email is string;
     }
 
     function isValidId(id) {
@@ -29,6 +29,22 @@ service cloud.firestore {
         && id.size() >= 3
         && id.size() <= 160
         && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function hasAdminBoundProvisionedAuth() {
+      return hasEmailClaim()
+        && isValidEmailDocId(request.auth.token.email.lower())
+        && exists(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower())).data.status == 'active'
+        && ('authUid' in get(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower())).data)
+        && get(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower())).data.authUid == request.auth.uid;
+    }
+
+    function isVerified() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        hasAdminBoundProvisionedAuth()
+      );
     }
 
     function incoming() {
@@ -44,10 +60,12 @@ service cloud.firestore {
     }
 
     function hasVerifiedEmail() {
-      return isVerified()
-        && ('email' in request.auth.token)
-        && request.auth.token.email is string
-        && isValidEmailDocId(request.auth.token.email.lower());
+      return hasEmailClaim()
+        && isValidEmailDocId(request.auth.token.email.lower())
+        && (
+          request.auth.token.email_verified == true ||
+          hasAdminBoundProvisionedAuth()
+        );
     }
 
     function hasProvisionedRecordDoc() {
@@ -65,9 +83,8 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified()
-        && ('email' in request.auth.token)
-        && request.auth.token.email is string
+      return hasEmailClaim()
+        && request.auth.token.email_verified == true
         && request.auth.token.email.lower() in ['radiologymgmt@gmail.com', 'mayeline.griffin@gmail.com'];
     }
 
@@ -437,7 +454,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'email', 'displayName', 'role', 'clinicalRole', 'portalRecordId',
-          'cohort', 'assignedSiteCode', 'assignedSiteIds', 'status',
+          'cohort', 'assignedSiteCode', 'assignedSiteIds', 'status', 'authUid',
           'updatedByUid', 'createdAt', 'updatedAt'
         ])
         && data.email == emailKey
@@ -458,6 +475,7 @@ service cloud.firestore {
           )
         )
         && data.status in ['active', 'archived']
+        && (!('authUid' in data) || isValidId(data.authUid))
         && isValidId(data.updatedByUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1019,21 +1037,23 @@ service cloud.firestore {
     //   - assignedSiteCode: string (optional, <= 32 chars)
     //   - assignedSiteIds: list<string> (optional, <= 25 items; non-empty first item 1..64 chars)
     //   - status: string (required, enum: active | archived)
+    //   - authUid: string (optional, valid ID, <= 128 chars; Admin-bound Firebase Auth UID)
     //   - updatedByUid: string (required, valid ID, == request.auth.uid)
     //   - createdAt: timestamp (required, immutable, == request.time on create)
     //   - updatedAt: timestamp (required, == request.time on create/update)
     // =========================================================================
     match /provisionedUsers/{emailKey} {
-      allow get: if isVerified()
-        && isValidEmailDocId(emailKey)
-        && (
+      allow get: if isSignedIn() && isValidEmailDocId(emailKey) && (
+        (
+          hasEmailClaim() &&
+          request.auth.token.email.lower() == emailKey &&
           (
-            'email' in request.auth.token &&
-            request.auth.token.email is string &&
-            request.auth.token.email.lower() == emailKey
-          ) ||
-          isAdmin()
-        );
+            request.auth.token.email_verified == true ||
+            (resource != null && 'authUid' in existing() && existing().authUid == request.auth.uid)
+          )
+        ) ||
+        isAdmin()
+      );
       allow list: if isAdmin();
 
       allow create: if isAdmin()

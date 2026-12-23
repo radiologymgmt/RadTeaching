@@ -1,5 +1,11 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  signOut as firebaseSignOut,
+  updateProfile,
+} from 'firebase/auth';
 import {
   doc,
   Firestore,
@@ -85,6 +91,94 @@ export function isBootstrappedAdminEmail(email?: string | null): boolean {
   if (!email) return false;
   const normalized = email.trim().toLowerCase();
   return BOOTSTRAPPED_ADMIN_EMAILS.some((adminEmail) => adminEmail.toLowerCase() === normalized);
+}
+
+/**
+ * Synthetic internal domain used for testing accounts created without an email address.
+ * Testers can type just their username (e.g. "student1") at login; it expands to
+ * "student1@test.radteaching.local".
+ */
+export const TEST_LOGIN_DOMAIN = 'test.radteaching.local';
+
+export function slugifyTestUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '.')
+    .replace(/\.+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 48);
+}
+
+/**
+ * Resolves either a real email or a plain test username (no "@") to a normalized login email.
+ */
+export function resolveLoginIdentifier(rawInput: string): string {
+  const cleaned = rawInput.trim().toLowerCase();
+  if (!cleaned) return '';
+  if (cleaned.includes('@')) return cleaned;
+  const slug = slugifyTestUsername(cleaned);
+  return slug ? `${slug}@${TEST_LOGIN_DOMAIN}` : '';
+}
+
+/**
+ * Builds a clean synthetic test login email when an Admin creates a user without an email address.
+ */
+export function buildSyntheticTestEmail(usernameOrName: string, fallbackId: string): string {
+  const raw = usernameOrName.trim();
+  if (raw.includes('@')) return raw.toLowerCase();
+  const baseSlug = slugifyTestUsername(raw) || slugifyTestUsername(fallbackId) || `user${Date.now()}`;
+  return `${baseSlug}@${TEST_LOGIN_DOMAIN}`;
+}
+
+export function formatDisplayLogin(email?: string): string {
+  if (!email) return '—';
+  const lower = email.trim().toLowerCase();
+  const suffix = `@${TEST_LOGIN_DOMAIN}`;
+  if (lower.endsWith(suffix)) {
+    return `Username: ${lower.slice(0, -suffix.length)}`;
+  }
+  return email;
+}
+
+/**
+ * Creates a Firebase Auth Email/Password login using an isolated secondary FirebaseApp
+ * so the signed-in Admin is NEVER signed out of their primary session.
+ * No verification email is sent; the returned UID is bound in `/provisionedUsers/{email}.authUid`.
+ */
+export async function provisionDirectPasswordAuthAccount(
+  loginEmail: string,
+  password: string,
+  displayName?: string
+): Promise<string> {
+  const normalized = resolveLoginIdentifier(loginEmail);
+  if (!normalized) {
+    throw new Error('Provide either a valid email address or a test username.');
+  }
+  if (password.length < 6) {
+    throw new Error('Initial password must be at least 6 characters.');
+  }
+
+  const secondaryName = 'radteaching-admin-provisioner';
+  const secondaryApp =
+    getApps().find((a) => a.name === secondaryName) ||
+    initializeApp(firebaseConfig, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, normalized, password);
+    if (displayName?.trim()) {
+      await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 120) }).catch(
+        () => {}
+      );
+    }
+    const createdUid = cred.user.uid;
+    await firebaseSignOut(secondaryAuth).catch(() => {});
+    return createdUid;
+  } catch (err) {
+    await firebaseSignOut(secondaryAuth).catch(() => {});
+    throw err;
+  }
 }
 
 export enum OperationType {

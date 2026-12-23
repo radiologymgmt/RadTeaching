@@ -58,12 +58,14 @@ export interface CloudUserProfile {
 
 export class ProvisioningError extends Error {
   constructor(
-    public readonly reason: 'not_provisioned' | 'archived',
+    public readonly reason: 'not_provisioned' | 'archived' | 'not_verified',
     public readonly email: string
   ) {
     super(
       reason === 'archived'
         ? `Account ${email} has been archived.`
+        : reason === 'not_verified'
+        ? `Account ${email} requires email verification before entering the portal.`
         : `Account ${email} is not provisioned in this organization.`
     );
     this.name = 'ProvisioningError';
@@ -184,6 +186,7 @@ export async function ensureCloudUserAccount(user: User): Promise<{
     Boolean(user.emailVerified) && isBootstrappedAdminEmail(user.email);
 
   // Check authoritative email-keyed provisioned directory
+  // (Works for BOTH emailVerified users AND Admin-bound direct-password accounts whose authUid matches user.uid)
   let provData: Record<string, unknown> | null = null;
   if (emailKey) {
     try {
@@ -198,8 +201,17 @@ export async function ensureCloudUserAccount(user: User): Promise<{
     }
   }
 
-  // Enforce provisioned-only access for non-bootstrapped accounts
+  const isAdminBoundDirectAuth =
+    Boolean(provData) &&
+    provData?.status === 'active' &&
+    typeof provData?.authUid === 'string' &&
+    provData.authUid === user.uid;
+
+  // Enforce verified-or-admin-bound + provisioned-only access for non-bootstrapped accounts
   if (!isBootstrappedAdmin) {
+    if (!user.emailVerified && !isAdminBoundDirectAuth) {
+      throw new ProvisioningError('not_verified', user.email || 'Unknown email');
+    }
     if (!provData) {
       throw new ProvisioningError('not_provisioned', user.email || 'Unknown email');
     }
@@ -349,6 +361,7 @@ export async function syncProvisionedUsersFromRoster(
     cohort?: string;
     assignedSiteCode?: string;
     assignedSiteIds?: string[];
+    authUid?: string;
     status: 'active' | 'archived';
     priority: number;
   };
@@ -357,7 +370,12 @@ export async function syncProvisionedUsersFromRoster(
   const upsert = (rec: DesiredRecord) => {
     const existing = desired.get(rec.email);
     if (!existing || rec.priority >= existing.priority) {
-      desired.set(rec.email, rec);
+      desired.set(rec.email, {
+        ...rec,
+        authUid: rec.authUid || existing?.authUid,
+      });
+    } else if (rec.authUid && !existing.authUid) {
+      desired.set(rec.email, { ...existing, authUid: rec.authUid });
     }
   };
 
@@ -374,6 +392,7 @@ export async function syncProvisionedUsersFromRoster(
       cohort: s.cohort ? clampString(s.cohort, 80) : undefined,
       assignedSiteCode: s.assignedSiteId ? clampString(s.assignedSiteId, 32) : undefined,
       assignedSiteIds: s.assignedSiteId ? [clampString(s.assignedSiteId, 64)] : undefined,
+      authUid: s.authUid ? sanitizeDocId(s.authUid, 128) : undefined,
       status: s.archived ? 'archived' : 'active',
       priority: 1,
     });
@@ -394,6 +413,7 @@ export async function syncProvisionedUsersFromRoster(
       clinicalRole: 'STAFF_TECH',
       portalRecordId: sanitizeDocId(t.id, 64),
       assignedSiteIds: siteIds.length > 0 ? siteIds : undefined,
+      authUid: t.authUid ? sanitizeDocId(t.authUid, 128) : undefined,
       status: t.archived ? 'archived' : 'active',
       priority: 2,
     });
@@ -410,6 +430,7 @@ export async function syncProvisionedUsersFromRoster(
       clinicalRole: 'CLINICAL_INSTRUCTOR',
       portalRecordId: sanitizeDocId(ci.id, 64),
       cohort: ci.assignedCohorts?.[0] ? clampString(ci.assignedCohorts[0], 80) : undefined,
+      authUid: ci.authUid ? sanitizeDocId(ci.authUid, 128) : undefined,
       status: ci.archived ? 'archived' : 'active',
       priority: 3,
     });
@@ -437,6 +458,7 @@ export async function syncProvisionedUsersFromRoster(
       portalRecordId: sanitizeDocId(p.id, 64),
       assignedSiteCode: p.assignedSiteId ? clampString(p.assignedSiteId, 32) : undefined,
       assignedSiteIds: siteIds.length > 0 ? siteIds : undefined,
+      authUid: p.authUid ? sanitizeDocId(p.authUid, 128) : undefined,
       status: p.archived ? 'archived' : 'active',
       priority: 4,
     });
@@ -454,6 +476,7 @@ export async function syncProvisionedUsersFromRoster(
       portalRecordId: sanitizeDocId(a.id, 64),
       cohort: 'Administration',
       assignedSiteCode: 'ALL',
+      authUid: a.authUid ? sanitizeDocId(a.authUid, 128) : undefined,
       status: a.archived ? 'archived' : 'active',
       priority: 5,
     });
@@ -461,14 +484,19 @@ export async function syncProvisionedUsersFromRoster(
 
   try {
     const existingSnap = await getDocs(collection(db, 'provisionedUsers'));
-    const existingIds = new Set<string>();
-    existingSnap.forEach((d) => existingIds.add(d.id));
+    const existingMap = new Map<string, Record<string, unknown>>();
+    existingSnap.forEach((d) => existingMap.set(d.id, d.data() as Record<string, unknown>));
 
     const writes: Promise<void>[] = [];
 
-    // Upsert all active/archived roster members
+    // Upsert all active/archived roster members (preserving any previously bound authUid!)
     desired.forEach((rec, emailKey) => {
       const refDoc = doc(db, 'provisionedUsers', emailKey);
+      const existingDoc = existingMap.get(emailKey);
+      const effectiveAuthUid =
+        rec.authUid ||
+        (typeof existingDoc?.authUid === 'string' ? existingDoc.authUid : undefined);
+
       const baseFields: Record<string, unknown> = {
         email: emailKey,
         displayName: rec.displayName,
@@ -484,8 +512,11 @@ export async function syncProvisionedUsersFromRoster(
       if (rec.assignedSiteIds && rec.assignedSiteIds.length > 0) {
         baseFields.assignedSiteIds = rec.assignedSiteIds;
       }
+      if (effectiveAuthUid) {
+        baseFields.authUid = sanitizeDocId(effectiveAuthUid, 128);
+      }
 
-      if (existingIds.has(emailKey)) {
+      if (existingDoc) {
         writes.push(updateDoc(refDoc, baseFields));
       } else {
         writes.push(
@@ -498,7 +529,7 @@ export async function syncProvisionedUsersFromRoster(
     });
 
     // Remove deleted non-bootstrapped emails from provisionedUsers
-    existingIds.forEach((emailKey) => {
+    existingMap.forEach((_docData, emailKey) => {
       if (!desired.has(emailKey) && !isBootstrappedAdminEmail(emailKey)) {
         writes.push(deleteDoc(doc(db, 'provisionedUsers', emailKey)));
       }
@@ -507,6 +538,53 @@ export async function syncProvisionedUsersFromRoster(
     await Promise.all(writes);
   } catch (error) {
     console.error('Failed to sync provisionedUsers directory:', error);
+  }
+}
+
+/**
+ * Immediate Admin upsert for a single newly created direct-password account so it can
+ * sign in within milliseconds without waiting for debounced roster sync.
+ */
+export async function upsertProvisionedUserImmediate(
+  actorUid: string,
+  rec: {
+    email: string;
+    displayName: string;
+    role: 'Student' | 'Proctor' | 'Admin';
+    clinicalRole: string;
+    portalRecordId: string;
+    cohort?: string;
+    assignedSiteCode?: string;
+    assignedSiteIds?: string[];
+    authUid?: string;
+  }
+): Promise<void> {
+  const emailKey = normalizeEmailKey(rec.email);
+  if (!emailKey) return;
+  const safeUid = sanitizeDocId(actorUid, 128);
+  const refDoc = doc(db, 'provisionedUsers', emailKey);
+  const baseFields: Record<string, unknown> = {
+    email: emailKey,
+    displayName: clampString(rec.displayName, 120, 'RadTeaching User'),
+    role: rec.role,
+    clinicalRole: clampString(rec.clinicalRole, 64),
+    portalRecordId: sanitizeDocId(rec.portalRecordId, 64),
+    status: 'active',
+    updatedByUid: safeUid,
+    updatedAt: serverTimestamp(),
+  };
+  if (rec.cohort) baseFields.cohort = clampString(rec.cohort, 80);
+  if (rec.assignedSiteCode) baseFields.assignedSiteCode = clampString(rec.assignedSiteCode, 32);
+  if (rec.assignedSiteIds && rec.assignedSiteIds.length > 0) {
+    baseFields.assignedSiteIds = rec.assignedSiteIds.slice(0, 25);
+  }
+  if (rec.authUid) baseFields.authUid = sanitizeDocId(rec.authUid, 128);
+
+  const existing = await getDoc(refDoc);
+  if (existing.exists()) {
+    await updateDoc(refDoc, baseFields);
+  } else {
+    await setDoc(refDoc, { ...baseFields, createdAt: serverTimestamp() });
   }
 }
 
