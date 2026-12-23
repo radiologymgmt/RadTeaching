@@ -179,20 +179,19 @@ export const ProctorDesktopView: React.FC<ProctorDesktopViewProps> = ({
     [proctors, currentUserId]
   );
 
-  // Staff Proctors can be assigned multiple sites; Site Proctors are strictly assigned to 1 site
+  // Staff/multi-site Proctors get all assignedSiteIds; Admin acting as Proctor ('ALL') gets all active clinical sites
   const proctorAssignedSiteIds = useMemo(() => {
+    if (currentUser.assignedSiteCode === 'ALL') {
+      return clinicalSites.filter((s) => s.code !== 'NO_ASSIGNMENT').map((s) => s.id);
+    }
     if (!currentProctor) {
       return clinicalSites.length > 0 ? [clinicalSites[0].id] : [];
     }
-    if (
-      currentProctor.role === 'STAFF_PROCTOR' &&
-      currentProctor.assignedSiteIds &&
-      currentProctor.assignedSiteIds.length > 0
-    ) {
+    if (currentProctor.assignedSiteIds && currentProctor.assignedSiteIds.length > 0) {
       return currentProctor.assignedSiteIds;
     }
     return currentProctor.assignedSiteId ? [currentProctor.assignedSiteId] : [];
-  }, [currentProctor, clinicalSites]);
+  }, [currentProctor, clinicalSites, currentUser.assignedSiteCode]);
 
   const assignedScheduleSites = useMemo(
     () =>
@@ -243,14 +242,20 @@ export const ProctorDesktopView: React.FC<ProctorDesktopViewProps> = ({
       scheduledEvalAlerts.filter(
         (al) =>
           al.active &&
-          (al.targetProctorId === 'ALL' || al.targetProctorId === currentUserId)
+          (currentUser.assignedSiteCode === 'ALL' ||
+            al.targetProctorId === 'ALL' ||
+            al.targetProctorId === currentUserId)
       ),
-    [scheduledEvalAlerts, currentUserId]
+    [scheduledEvalAlerts, currentUserId, currentUser.assignedSiteCode]
   );
 
   // Assigned students and sites for easy Comps filtering
   const assignedStudents = useMemo(() => {
-    const byProctor = students.filter((s) => s.assignedProctorId === currentUserId);
+    const activeRoster = students.filter((s) => !s.archived);
+    if (currentUser.assignedSiteCode === 'ALL') {
+      return activeRoster.map((s) => ({ id: s.id, name: s.name }));
+    }
+    const byProctor = activeRoster.filter((s) => s.assignedProctorId === currentUserId);
     const pendingStudentIds = new Set(assignedPendingLogs.map((l) => l.studentId));
     const merged = new Map<string, { id: string; name: string }>();
     byProctor.forEach((s) => merged.set(s.id, { id: s.id, name: s.name }));
@@ -260,10 +265,10 @@ export const ProctorDesktopView: React.FC<ProctorDesktopViewProps> = ({
       }
     });
     if (merged.size === 0 && pendingStudentIds.size === 0) {
-      students.forEach((s) => merged.set(s.id, { id: s.id, name: s.name }));
+      activeRoster.forEach((s) => merged.set(s.id, { id: s.id, name: s.name }));
     }
     return Array.from(merged.values());
-  }, [students, currentUserId, assignedPendingLogs]);
+  }, [students, currentUserId, assignedPendingLogs, currentUser.assignedSiteCode]);
 
   const assignedSitesForComps = useMemo(() => {
     const siteIds = new Set<string>(proctorAssignedSiteIds);

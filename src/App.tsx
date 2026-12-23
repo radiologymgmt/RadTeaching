@@ -251,6 +251,7 @@ export default function App() {
     reason: 'not_provisioned' | 'archived';
   } | null>(null);
   const [authRefreshTick, setAuthRefreshTick] = useState(0);
+  const adminOwnProfileRef = useRef<DemoUser | null>(null);
   const existingModuleKeysRef = useRef<Set<WorkspaceModuleKey>>(new Set());
   const lastSavedHashesRef = useRef<Record<string, string>>({});
 
@@ -1205,7 +1206,7 @@ export default function App() {
           user.displayName ||
           baseTemplate.name;
 
-        setCurrentUser({
+        const hydratedUser: DemoUser = {
           ...baseTemplate,
           id: resolvedId,
           name: resolvedDisplayName,
@@ -1219,7 +1220,18 @@ export default function App() {
             matchedStudent?.assignedSiteId ||
             matchedProctor?.assignedSiteId ||
             baseTemplate.assignedSiteCode,
-        });
+        };
+        if (adminFlag) {
+          adminOwnProfileRef.current = {
+            ...hydratedUser,
+            role: 'Admin',
+            clinicalRole: 'ADMIN',
+            assignedSiteCode: 'ALL',
+          };
+        } else {
+          adminOwnProfileRef.current = null;
+        }
+        setCurrentUser(hydratedUser);
         setActiveTab(getDefaultTabForRole(profile.role));
         setCloudHydrated(true);
       } catch (err) {
@@ -1398,31 +1410,161 @@ export default function App() {
     return 'schedule';
   };
 
-  const handleSwitchRole = (rKey: RoleKey) => {
+  const handleSwitchRole = (rKey: RoleKey, personaId?: string) => {
     if (!isAdminAccount) {
       triggerToast('Your role is strictly assigned by your organization login and cannot be switched.', 'error');
       setMobileRoleSheetOpen(false);
       return;
     }
 
-    const nextUser: DemoUser =
-      rKey === 'admin'
-        ? {
-            ...DEMO_USERS.admin,
-            name: firebaseUser?.displayName || DEMO_USERS.admin.name,
-            shortName: (firebaseUser?.displayName || DEMO_USERS.admin.name).split(' ')[0],
-            email: firebaseUser?.email || DEMO_USERS.admin.email,
-            role: 'Admin',
-          }
-        : { ...DEMO_USERS[rKey] };
+    const adminBase: DemoUser = adminOwnProfileRef.current || {
+      ...DEMO_USERS.admin,
+      name: firebaseUser?.displayName || DEMO_USERS.admin.name,
+      shortName: (firebaseUser?.displayName || DEMO_USERS.admin.name).split(' ')[0],
+      email: firebaseUser?.email || DEMO_USERS.admin.email,
+      role: 'Admin',
+      clinicalRole: 'ADMIN',
+      assignedSiteCode: 'ALL',
+    };
+
+    let nextUser: DemoUser;
+
+    if (rKey === 'admin') {
+      nextUser = { ...adminBase, role: 'Admin', clinicalRole: 'ADMIN', assignedSiteCode: 'ALL' };
+    } else if (rKey === 'proctor') {
+      const activeProctors = proctors.filter((p) => !p.archived);
+      const activeInstructors = clinicalInstructors.filter((ci) => !ci.archived);
+      const activeTechs = siteStaffTechs.filter((t) => !t.archived);
+
+      if (!personaId || personaId === 'ALL') {
+        nextUser = {
+          ...DEMO_USERS.proctor,
+          id: adminBase.id,
+          name: adminBase.name,
+          shortName: adminBase.shortName || adminBase.name.split(' ')[0],
+          email: adminBase.email,
+          role: 'Proctor',
+          clinicalRole: 'ADMIN',
+          title: 'Program Admin (Acting as Proctor · All Sites)',
+          assignedSite: 'All Clinical Sites',
+          assignedSiteCode: 'ALL',
+        };
+      } else {
+        const pickedProctor = activeProctors.find((p) => p.id === personaId);
+        const pickedInstructor = activeInstructors.find((ci) => ci.id === personaId);
+        const pickedTech = activeTechs.find((t) => t.id === personaId);
+        if (pickedProctor) {
+          const siteObj = clinicalSites.find((s) => s.id === pickedProctor.assignedSiteId);
+          nextUser = {
+            ...DEMO_USERS.proctor,
+            id: pickedProctor.id,
+            name: pickedProctor.name,
+            shortName: pickedProctor.shortName || pickedProctor.name.split(' ')[0],
+            email: pickedProctor.email,
+            role: 'Proctor',
+            clinicalRole: pickedProctor.role || 'SITE_PROCTOR',
+            title: pickedProctor.title,
+            assignedSite: pickedProctor.assignedSite,
+            assignedSiteCode: siteObj?.code || pickedProctor.assignedSiteId,
+          };
+        } else if (pickedInstructor) {
+          nextUser = {
+            ...DEMO_USERS.proctor,
+            id: pickedInstructor.id,
+            name: pickedInstructor.name,
+            shortName: pickedInstructor.name.split(' ')[0],
+            email: pickedInstructor.email,
+            role: 'Proctor',
+            clinicalRole: 'CLINICAL_INSTRUCTOR',
+            title: pickedInstructor.title || 'Clinical Instructor',
+            assignedSite: 'All Clinical Sites',
+            assignedSiteCode: 'ALL',
+          };
+        } else if (pickedTech) {
+          const siteObj = clinicalSites.find((s) => s.id === pickedTech.siteId);
+          nextUser = {
+            ...DEMO_USERS.proctor,
+            id: pickedTech.id,
+            name: pickedTech.name,
+            shortName: pickedTech.name.split(' ')[0],
+            email: pickedTech.email || adminBase.email,
+            role: 'Proctor',
+            clinicalRole: 'STAFF_TECH',
+            title: pickedTech.role || 'Site Staff Technologist',
+            assignedSite: pickedTech.siteName,
+            assignedSiteCode: siteObj?.code || pickedTech.siteId,
+          };
+        } else {
+          nextUser = {
+            ...DEMO_USERS.proctor,
+            id: adminBase.id,
+            name: adminBase.name,
+            shortName: adminBase.shortName || adminBase.name.split(' ')[0],
+            email: adminBase.email,
+            role: 'Proctor',
+            clinicalRole: 'ADMIN',
+            title: 'Program Admin (Acting as Proctor · All Sites)',
+            assignedSite: 'All Clinical Sites',
+            assignedSiteCode: 'ALL',
+          };
+        }
+      }
+    } else {
+      // Student role: pick requested active student, or first student with an active rotation, or first active student, or Admin test student
+      const activeStudents = students.filter((s) => !s.archived);
+      const pickedStudent =
+        (personaId && personaId !== 'ADMIN_SELF_STUDENT'
+          ? activeStudents.find((s) => s.id === personaId)
+          : undefined) ||
+        (personaId !== 'ADMIN_SELF_STUDENT'
+          ? activeStudents.find((s) =>
+              rotationAssignments.some((r) => r.studentId === s.id && r.active)
+            ) || activeStudents[0]
+          : undefined);
+
+      if (pickedStudent) {
+        const siteObj = clinicalSites.find((s) => s.id === pickedStudent.assignedSiteId);
+        nextUser = {
+          ...DEMO_USERS.student,
+          id: pickedStudent.id,
+          name: pickedStudent.name,
+          shortName: pickedStudent.shortName || pickedStudent.name.split(' ')[0],
+          email: pickedStudent.email,
+          role: 'Student',
+          clinicalRole: 'STUDENT',
+          cohort: pickedStudent.cohort,
+          assignedProctorId: pickedStudent.assignedProctorId,
+          assignedSite: pickedStudent.assignedSite,
+          assignedSiteCode: siteObj?.code || pickedStudent.assignedSiteId,
+        };
+      } else {
+        const defaultSite =
+          clinicalSites.find((s) => s.code !== 'NO_ASSIGNMENT') || clinicalSites[0];
+        nextUser = {
+          ...DEMO_USERS.student,
+          id: `STU-ADMIN-${adminBase.id}`,
+          name: `${adminBase.name} (Student View)`,
+          shortName: adminBase.shortName || adminBase.name.split(' ')[0],
+          email: adminBase.email,
+          role: 'Student',
+          clinicalRole: 'STUDENT',
+          cohort: 'Class of 2027 - Cohort A',
+          assignedProctorId: proctors[0]?.id || DEMO_USERS.proctor.id,
+          assignedSite: defaultSite?.name || DEMO_USERS.student.assignedSite,
+          assignedSiteCode: defaultSite?.code || DEMO_USERS.student.assignedSiteCode,
+        };
+      }
+    }
 
     setCurrentUser(nextUser);
     setActiveTab(getDefaultTabForRole(nextUser.role));
     setMobileRoleSheetOpen(false);
     triggerToast(
       rKey === 'admin'
-        ? 'Returned to Program Admin portal.'
-        : `Admin Test Mode: Viewing as ${nextUser.role} (${nextUser.name}).`
+        ? `Returned to Program Admin portal (${nextUser.name}).`
+        : `Acting as ${nextUser.role}: ${nextUser.name}${
+            nextUser.assignedSiteCode === 'ALL' ? ' (All Sites)' : ''
+          }.`
     );
   };
 
@@ -1474,11 +1616,27 @@ export default function App() {
     });
   }, [examSearchQuery, selectedRegionFilter]);
 
-  // Active Student & Proctor IDs (strictly tied to signed-in user; falls back to demo record for Admin preview)
+  // Active Student & Proctor identities (strictly tied to signed-in user or Admin View-As selection)
   const activeStudentId =
     currentUser?.role === 'Student' ? currentUser.id : DEMO_USERS.student.id;
+  const activeStudentName =
+    currentUser?.role === 'Student' ? currentUser.name : DEMO_USERS.student.name;
+  const activeStudentShort =
+    currentUser?.role === 'Student'
+      ? currentUser.shortName || currentUser.name.split(' ')[0]
+      : DEMO_USERS.student.shortName || 'Maya L.';
+  const activeStudentCohort =
+    currentUser?.role === 'Student'
+      ? currentUser.cohort || 'Class of 2027 - Cohort A'
+      : DEMO_USERS.student.cohort || 'Class of 2027 - Cohort A';
+  const activeStudentProctorId =
+    currentUser?.role === 'Student'
+      ? currentUser.assignedProctorId || proctors[0]?.id || DEMO_USERS.proctor.id
+      : DEMO_USERS.student.assignedProctorId || proctors[0]?.id || DEMO_USERS.proctor.id;
   const activeProctorId =
     currentUser?.role === 'Proctor' ? currentUser.id : DEMO_USERS.proctor.id;
+  const isAdminActingAllProctors =
+    isAdminAccount && currentUser?.role === 'Proctor' && currentUser?.assignedSiteCode === 'ALL';
 
   // Primary Student's Own Logs & Assessments
   const primaryStudentLogs = useMemo(
@@ -2150,13 +2308,29 @@ export default function App() {
   const handleGeofenceCheckIn = async () => {
     if (!currentUser) return;
     const assignment = rotationAssignments.find(
-      (a) => a.studentId === DEMO_USERS.student.id && a.active
+      (a) => a.studentId === activeStudentId && a.active
     );
-    const site = clinicalSites.find((s) => s.id === assignment?.siteId);
-    if (!assignment || !site) {
+    const fallbackSite =
+      isAdminAccount
+        ? clinicalSites.find((s) => s.code !== 'NO_ASSIGNMENT') || clinicalSites[0]
+        : undefined;
+    const site = clinicalSites.find((s) => s.id === assignment?.siteId) || fallbackSite;
+    if (!site || (!assignment && !isAdminAccount)) {
       triggerToast('No active clinical site rotation is assigned for check-in.', 'error');
       return;
     }
+
+    const effectiveAssignment = assignment || {
+      id: `ROT-ADMIN-ACT-${Date.now()}`,
+      studentId: activeStudentId,
+      studentName: activeStudentName,
+      cohort: activeStudentCohort,
+      proctorId: activeStudentProctorId,
+      proctorName:
+        proctors.find((p) => p.id === activeStudentProctorId)?.name || 'Assigned Proctor',
+      shiftStart: '07:30',
+      shiftEnd: '15:30',
+    };
 
     try {
       const coords = await resolveGpsPosition(site, gpsSimMode);
@@ -2166,8 +2340,8 @@ export default function App() {
       const todayIso = new Date().toISOString().slice(0, 10);
       const dayOfWeek = getWeekdayFromDate();
       const flags = evaluateAttendanceFlags({
-        scheduledStart: assignment.shiftStart,
-        scheduledEnd: assignment.shiftEnd,
+        scheduledStart: effectiveAssignment.shiftStart,
+        scheduledEnd: effectiveAssignment.shiftEnd,
         checkInTime,
         checkOutTime: null,
         checkInDistanceMeters: distanceMeters,
@@ -2177,18 +2351,18 @@ export default function App() {
 
       const newShift: ShiftAttendanceRecord = {
         id: `ATT-${501 + attendanceRecords.length}`,
-        assignmentId: assignment.id,
-        studentId: assignment.studentId,
-        studentName: assignment.studentName,
-        cohort: assignment.cohort,
-        proctorId: assignment.proctorId,
-        proctorName: assignment.proctorName,
+        assignmentId: effectiveAssignment.id,
+        studentId: effectiveAssignment.studentId,
+        studentName: effectiveAssignment.studentName,
+        cohort: effectiveAssignment.cohort,
+        proctorId: effectiveAssignment.proctorId,
+        proctorName: effectiveAssignment.proctorName,
         siteId: site.id,
         siteName: site.name,
         date: todayIso,
         dayOfWeek,
-        scheduledStart: assignment.shiftStart,
-        scheduledEnd: assignment.shiftEnd,
+        scheduledStart: effectiveAssignment.shiftStart,
+        scheduledEnd: effectiveAssignment.shiftEnd,
         checkInTime,
         checkOutTime: null,
         checkInLat: coords.lat,
@@ -2531,10 +2705,10 @@ export default function App() {
 
     const newRequest: MakeUpShiftRequest = {
       id: `MKP-${301 + makeUpRequests.length}`,
-      studentId: DEMO_USERS.student.id,
-      studentName: DEMO_USERS.student.name,
-      cohort: DEMO_USERS.student.cohort || 'Class of 2027',
-      proctorId: sourceShift.proctorId || DEMO_USERS.student.assignedProctorId || 'PRC-109',
+      studentId: activeStudentId,
+      studentName: activeStudentName,
+      cohort: activeStudentCohort,
+      proctorId: sourceShift.proctorId || activeStudentProctorId,
       sourceShiftId: sourceShift.id,
       sourceDate: sourceShift.date,
       sourceFlag,
@@ -2660,8 +2834,8 @@ export default function App() {
     if (!currentUser) return;
     const entry: PracticeCaseEntry = {
       id: `PRAC-${200 + practiceCases.length + 1}`,
-      studentId: DEMO_USERS.student.id,
-      studentName: DEMO_USERS.student.name,
+      studentId: activeStudentId,
+      studentName: activeStudentName,
       ...payload,
     };
     setPracticeCases((prev) => [entry, ...prev]);
@@ -2689,9 +2863,9 @@ export default function App() {
     const alaraLevel1Flag = payload.deepMrem >= ALARA_LEVEL_1_THRESHOLD_MREM;
     const entry: DosimetryReading = {
       id: `TLD-${300 + dosimetryReadings.length + 1}`,
-      studentId: DEMO_USERS.student.id,
-      studentName: DEMO_USERS.student.name,
-      cohort: DEMO_USERS.student.cohort || 'Class of 2027',
+      studentId: activeStudentId,
+      studentName: activeStudentName,
+      cohort: activeStudentCohort,
       ...payload,
       alaraLevel1Flag,
     };
@@ -2733,7 +2907,7 @@ export default function App() {
     if (!currentUser) return;
     const entry: OnboardingCredential = {
       id: `ONB-${400 + onboardingCredentials.length + 1}`,
-      studentId: DEMO_USERS.student.id,
+      studentId: activeStudentId,
       ...payload,
     };
     setOnboardingCredentials((prev) => [entry, ...prev]);
@@ -4206,9 +4380,9 @@ export default function App() {
     const ev = scheduleEvents.find((item) => item.id === eventId);
     if (!ev) return;
 
-    const studentId = DEMO_USERS.student.id;
-    const studentName = DEMO_USERS.student.name;
-    const studentShort = DEMO_USERS.student.shortName || 'Maya L.';
+    const studentId = activeStudentId;
+    const studentName = activeStudentName;
+    const studentShort = activeStudentShort;
     const reportedAt = new Date().toLocaleString() + ' EST';
 
     // 1. Mark absent on rotation schedule event
@@ -4280,8 +4454,8 @@ export default function App() {
       assignmentId: rotationAssignments.find((a) => a.studentId === studentId)?.id || 'ROT-201',
       studentId,
       studentName,
-      cohort: DEMO_USERS.student.cohort || 'Class of 2027 - Cohort A',
-      proctorId: ev.proctorId || DEMO_USERS.student.assignedProctorId || 'PRC-109',
+      cohort: activeStudentCohort,
+      proctorId: ev.proctorId || activeStudentProctorId,
       proctorName: ev.proctorName || 'Marcus Vance, BSRS, R.T.(R)(CT)',
       siteId: siteMeta?.id || ev.siteId,
       siteName: siteMeta?.name || ev.siteName,
@@ -4321,7 +4495,7 @@ export default function App() {
 
   // Student: Trigger "Unable to Attend" directly from the Check-In screen
   const handleReportUnableToAttendFromCheckIn = () => {
-    const studentId = DEMO_USERS.student.id;
+    const studentId = activeStudentId;
     const studentAssignmentNow = rotationAssignments.find(
       (a) => a.studentId === studentId && a.active
     );
@@ -4343,8 +4517,12 @@ export default function App() {
 
     const fallbackEvent: ScheduleEvent = {
       id: `SCH-CHK-${Date.now()}`,
-      date: '2026-12-08',
-      dayLabel: 'Tue, Dec 8',
+      date: new Date().toISOString().slice(0, 10),
+      dayLabel: new Date().toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      }),
       siteId: site.id,
       siteCode: site.code,
       siteName: site.name,
@@ -4354,9 +4532,9 @@ export default function App() {
         : '07:00 – 15:30',
       students: [
         {
-          id: DEMO_USERS.student.id,
-          shortName: DEMO_USERS.student.shortName || 'Maya L.',
-          fullName: DEMO_USERS.student.name,
+          id: activeStudentId,
+          shortName: activeStudentShort,
+          fullName: activeStudentName,
         },
       ],
       proctorId: studentAssignmentNow?.proctorId || 'PRC-109',
@@ -6233,7 +6411,7 @@ export default function App() {
   const assignedPendingLogs = logs.filter(
     (l) =>
       l.status === 'Pending Proctor' &&
-      (l.assignedProctorId === currentUser.id || currentUser.role !== 'Proctor')
+      (isAdminActingAllProctors || l.assignedProctorId === currentUser.id || currentUser.role !== 'Proctor')
   );
   const unreadProctorNotifications = assignedPendingLogs.filter((l) => l.isNewNotification);
 
@@ -6241,7 +6419,11 @@ export default function App() {
   const studentAssignment = rotationAssignments.find(
     (a) => a.studentId === activeStudentId && a.active
   );
-  const studentAssignedSite = clinicalSites.find((s) => s.id === studentAssignment?.siteId);
+  const studentAssignedSite =
+    clinicalSites.find((s) => s.id === studentAssignment?.siteId) ||
+    (isAdminAccount && currentUser.role === 'Student'
+      ? clinicalSites.find((s) => s.code !== 'NO_ASSIGNMENT') || clinicalSites[0]
+      : undefined);
   const studentShifts = attendanceRecords.filter((r) => r.studentId === activeStudentId);
   const studentActiveShift = studentShifts.find((r) => r.status === 'Active');
   const studentLatestShift = studentShifts[0];
@@ -6250,8 +6432,12 @@ export default function App() {
     (m) => m.studentId === activeStudentId
   );
 
-  const proctorAttendanceRecords = attendanceRecords.filter((r) => r.proctorId === currentUser.id);
-  const proctorMakeUpRequests = makeUpRequests.filter((m) => m.proctorId === currentUser.id);
+  const proctorAttendanceRecords = isAdminActingAllProctors
+    ? attendanceRecords
+    : attendanceRecords.filter((r) => r.proctorId === currentUser.id);
+  const proctorMakeUpRequests = isAdminActingAllProctors
+    ? makeUpRequests
+    : makeUpRequests.filter((m) => m.proctorId === currentUser.id);
   const unverifiedProctorShifts = proctorAttendanceRecords.filter(
     (r) => !r.proctorVerified && r.status !== 'Missed'
   ).length;
@@ -6360,7 +6546,7 @@ export default function App() {
         {isAdminAccount && (
           <div className="space-y-2">
             <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Admin Testing — Switch Active View
+              Admin — View &amp; Perform As Role
             </div>
             <div className="grid grid-cols-3 gap-2">
               {(
@@ -6387,6 +6573,50 @@ export default function App() {
                 );
               })}
             </div>
+            {currentUser.role === 'Proctor' && (
+              <select
+                aria-label="Act as specific Proctor"
+                value={currentUser.assignedSiteCode === 'ALL' ? 'ALL' : currentUser.id}
+                onChange={(e) => handleSwitchRole('proctor', e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-xs font-bold text-slate-800 dark:text-sky-200"
+              >
+                <option value="ALL">All Sites (Admin Acting as Proctor)</option>
+                {proctors.filter((p) => !p.archived).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    Proctor: {p.name} ({p.assignedSite})
+                  </option>
+                ))}
+                {clinicalInstructors.filter((ci) => !ci.archived).map((ci) => (
+                  <option key={ci.id} value={ci.id}>
+                    Instructor: {ci.name}
+                  </option>
+                ))}
+                {siteStaffTechs.filter((t) => !t.archived).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    Site Tech: {t.name} ({t.siteName})
+                  </option>
+                ))}
+              </select>
+            )}
+            {currentUser.role === 'Student' && (
+              <select
+                aria-label="Act as specific Student"
+                value={
+                  students.some((s) => !s.archived && s.id === currentUser.id)
+                    ? currentUser.id
+                    : 'ADMIN_SELF_STUDENT'
+                }
+                onChange={(e) => handleSwitchRole('student', e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-xs font-bold text-slate-800 dark:text-sky-200"
+              >
+                {students.filter((s) => !s.archived).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Student: {s.name} ({s.assignedSite || 'Pending'})
+                  </option>
+                ))}
+                <option value="ADMIN_SELF_STUDENT">Admin Test Student</option>
+              </select>
+            )}
           </div>
         )}
 
@@ -6835,11 +7065,11 @@ export default function App() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {/* Admin-Only Testing Role Switcher (Non-Admins remain strictly locked to login) */}
+          {/* Admin-Only View As & Perform As Role Switcher (All Admins) */}
           {isAdminAccount ? (
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#071c46] p-1 rounded-lg border border-slate-200 dark:border-sky-500/25">
+            <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-[#071c46] p-1 rounded-lg border border-slate-200 dark:border-sky-500/25">
               <span className="px-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-sky-400 hidden xl:inline">
-                View As:
+                View &amp; Act As:
               </span>
               {(
                 [
@@ -6869,6 +7099,50 @@ export default function App() {
                   </button>
                 );
               })}
+              {currentUser.role === 'Proctor' && (
+                <select
+                  aria-label="Act as specific Proctor"
+                  value={currentUser.assignedSiteCode === 'ALL' ? 'ALL' : currentUser.id}
+                  onChange={(e) => handleSwitchRole('proctor', e.target.value)}
+                  className="max-w-[200px] px-2 py-1 rounded-md bg-white dark:bg-[#041434] border border-slate-300 dark:border-sky-500/35 text-[11px] font-bold text-slate-800 dark:text-sky-200 cursor-pointer"
+                >
+                  <option value="ALL">All Sites (Admin as Proctor)</option>
+                  {proctors.filter((p) => !p.archived).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                  {clinicalInstructors.filter((ci) => !ci.archived).map((ci) => (
+                    <option key={ci.id} value={ci.id}>
+                      Instructor: {ci.name}
+                    </option>
+                  ))}
+                  {siteStaffTechs.filter((t) => !t.archived).map((t) => (
+                    <option key={t.id} value={t.id}>
+                      Site Tech: {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {currentUser.role === 'Student' && (
+                <select
+                  aria-label="Act as specific Student"
+                  value={
+                    students.some((s) => !s.archived && s.id === currentUser.id)
+                      ? currentUser.id
+                      : 'ADMIN_SELF_STUDENT'
+                  }
+                  onChange={(e) => handleSwitchRole('student', e.target.value)}
+                  className="max-w-[200px] px-2 py-1 rounded-md bg-white dark:bg-[#041434] border border-slate-300 dark:border-sky-500/35 text-[11px] font-bold text-slate-800 dark:text-sky-200 cursor-pointer"
+                >
+                  {students.filter((s) => !s.archived).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                  <option value="ADMIN_SELF_STUDENT">Admin Test Student</option>
+                </select>
+              )}
             </div>
           ) : (
             <div className="px-3 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-500/15 border border-sky-200 dark:border-sky-500/30 text-xs font-bold text-sky-800 dark:text-sky-300 flex items-center gap-1.5">

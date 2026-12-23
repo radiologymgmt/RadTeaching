@@ -184,6 +184,7 @@ export const MobileApp: React.FC = () => {
     reason: 'not_provisioned' | 'archived';
   } | null>(null);
   const [authRefreshTick, setAuthRefreshTick] = useState(0);
+  const adminOwnProfileRef = useRef<DemoUser | null>(null);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [studentDrawerOpen, setStudentDrawerOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'error' } | null>(null);
@@ -455,7 +456,7 @@ export const MobileApp: React.FC = () => {
           user.displayName ||
           base.name;
 
-        setCurrentUser({
+        const hydratedMobileUser: DemoUser = {
           ...base,
           id: resolvedId,
           name: resolvedName,
@@ -463,7 +464,19 @@ export const MobileApp: React.FC = () => {
           email: user.email || base.email,
           role: effectiveRole,
           cohort: matchedStudent?.cohort || profile.cohort || base.cohort,
-        });
+          assignedSiteCode: effectiveRole === 'Admin' ? 'ALL' : profile.assignedSiteCode,
+        };
+        if (adminFlag) {
+          adminOwnProfileRef.current = {
+            ...hydratedMobileUser,
+            role: 'Admin',
+            clinicalRole: 'ADMIN',
+            assignedSiteCode: 'ALL',
+          };
+        } else {
+          adminOwnProfileRef.current = null;
+        }
+        setCurrentUser(hydratedMobileUser);
         setCloudHydrated(true);
       } catch (err) {
         if (err instanceof ProvisioningError) {
@@ -683,15 +696,96 @@ export const MobileApp: React.FC = () => {
     setStudentDrawerOpen(false);
   };
 
-  const handleSwitchAdminPreview = (roleKey: RoleKey) => {
+  const handleSwitchAdminPreview = (roleKey: RoleKey, personaId?: string) => {
     if (!firebaseUser || !isAdminAccount) return;
-    const template = DEMO_USERS[roleKey];
-    setCurrentUser({
-      ...template,
-      name: firebaseUser.displayName || template.name,
-      shortName: (firebaseUser.displayName || template.name).split(' ')[0],
-      email: firebaseUser.email || template.email,
-    });
+    const adminBase: DemoUser = adminOwnProfileRef.current || {
+      ...DEMO_USERS.admin,
+      name: firebaseUser.displayName || DEMO_USERS.admin.name,
+      shortName: (firebaseUser.displayName || DEMO_USERS.admin.name).split(' ')[0],
+      email: firebaseUser.email || DEMO_USERS.admin.email,
+      role: 'Admin',
+      clinicalRole: 'ADMIN',
+      assignedSiteCode: 'ALL',
+    };
+
+    if (roleKey === 'admin') {
+      setCurrentUser({ ...adminBase, role: 'Admin', clinicalRole: 'ADMIN', assignedSiteCode: 'ALL' });
+      showToast(`Returned to Admin portal (${adminBase.name}).`);
+      return;
+    }
+
+    if (roleKey === 'proctor') {
+      const activeProctors = proctors.filter((p) => !p.archived);
+      const picked = personaId && personaId !== 'ALL' ? activeProctors.find((p) => p.id === personaId) : undefined;
+      if (picked) {
+        const siteObj = clinicalSites.find((s) => s.id === picked.assignedSiteId);
+        setCurrentUser({
+          ...DEMO_USERS.proctor,
+          id: picked.id,
+          name: picked.name,
+          shortName: picked.shortName || picked.name.split(' ')[0],
+          email: picked.email,
+          role: 'Proctor',
+          clinicalRole: picked.role || 'SITE_PROCTOR',
+          assignedSite: picked.assignedSite,
+          assignedSiteCode: siteObj?.code || picked.assignedSiteId,
+        });
+        showToast(`Acting as Proctor: ${picked.name}.`);
+      } else {
+        setCurrentUser({
+          ...DEMO_USERS.proctor,
+          id: adminBase.id,
+          name: adminBase.name,
+          shortName: adminBase.shortName || adminBase.name.split(' ')[0],
+          email: adminBase.email,
+          role: 'Proctor',
+          clinicalRole: 'ADMIN',
+          assignedSite: 'All Clinical Sites',
+          assignedSiteCode: 'ALL',
+        });
+        showToast('Acting as Proctor (All Sites).');
+      }
+      return;
+    }
+
+    // Student role
+    const activeStudents = students.filter((s) => !s.archived);
+    const pickedStudent =
+      (personaId && personaId !== 'ADMIN_SELF_STUDENT'
+        ? activeStudents.find((s) => s.id === personaId)
+        : undefined) ||
+      (personaId !== 'ADMIN_SELF_STUDENT'
+        ? activeStudents.find((s) =>
+            rotationAssignments.some((r) => r.studentId === s.id && r.active)
+          ) || activeStudents[0]
+        : undefined);
+
+    if (pickedStudent) {
+      setCurrentUser({
+        ...DEMO_USERS.student,
+        id: pickedStudent.id,
+        name: pickedStudent.name,
+        shortName: pickedStudent.shortName || pickedStudent.name.split(' ')[0],
+        email: pickedStudent.email,
+        role: 'Student',
+        clinicalRole: 'STUDENT',
+        cohort: pickedStudent.cohort,
+        assignedProctorId: pickedStudent.assignedProctorId,
+        assignedSite: pickedStudent.assignedSite,
+      });
+      showToast(`Acting as Student: ${pickedStudent.name}.`);
+    } else {
+      setCurrentUser({
+        ...DEMO_USERS.student,
+        id: `STU-ADMIN-${adminBase.id}`,
+        name: `${adminBase.name} (Student View)`,
+        shortName: adminBase.shortName || adminBase.name.split(' ')[0],
+        email: adminBase.email,
+        role: 'Student',
+        clinicalRole: 'STUDENT',
+      });
+      showToast('Acting as Student (Admin Test Student).');
+    }
   };
 
   const handleGpsCheckIn = async () => {
@@ -1205,6 +1299,46 @@ export const MobileApp: React.FC = () => {
             )}
           </div>
         </div>
+        {isAdminAccount && currentUser.role !== 'Admin' && (
+          <div className="px-4 pb-2.5 flex items-center gap-2 border-t border-slate-100 dark:border-sky-500/15 pt-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300 shrink-0">
+              Acting As:
+            </span>
+            {currentUser.role === 'Proctor' ? (
+              <select
+                aria-label="Act as specific Proctor"
+                value={currentUser.assignedSiteCode === 'ALL' ? 'ALL' : currentUser.id}
+                onChange={(e) => handleSwitchAdminPreview('proctor', e.target.value)}
+                className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-slate-100 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-xs font-bold text-slate-900 dark:text-sky-100"
+              >
+                <option value="ALL">All Sites (Admin as Proctor)</option>
+                {proctors.filter((p) => !p.archived).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select
+                aria-label="Act as specific Student"
+                value={
+                  students.some((s) => !s.archived && s.id === currentUser.id)
+                    ? currentUser.id
+                    : 'ADMIN_SELF_STUDENT'
+                }
+                onChange={(e) => handleSwitchAdminPreview('student', e.target.value)}
+                className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-slate-100 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-xs font-bold text-slate-900 dark:text-sky-100"
+              >
+                {students.filter((s) => !s.archived).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+                <option value="ADMIN_SELF_STUDENT">Admin Test Student</option>
+              </select>
+            )}
+          </div>
+        )}
       </header>
 
       {/* OFFLINE RADIOLOGY SUITE BANNER */}

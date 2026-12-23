@@ -96,17 +96,23 @@ export const ProctorMobileShell: React.FC<ProctorMobileShellProps> = ({
   const [manualQrCode, setManualQrCode] = useState('');
 
   const proctorProfile = useMemo(
-    () => proctors.find((p) => p.id === currentUser.id) || proctors[0],
-    [proctors, currentUser.id]
+    () =>
+      currentUser.assignedSiteCode === 'ALL'
+        ? undefined
+        : proctors.find((p) => p.id === currentUser.id) || proctors[0],
+    [proctors, currentUser.id, currentUser.assignedSiteCode]
   );
 
   const assignedSiteIds = useMemo(() => {
+    if (currentUser.assignedSiteCode === 'ALL') {
+      return new Set(clinicalSites.filter((s) => s.code !== 'NO_ASSIGNMENT').map((s) => s.id));
+    }
     if (proctorProfile?.assignedSiteIds && proctorProfile.assignedSiteIds.length > 0) {
       return new Set(proctorProfile.assignedSiteIds);
     }
     if (proctorProfile?.assignedSiteId) return new Set([proctorProfile.assignedSiteId]);
     return new Set(clinicalSites[0] ? [clinicalSites[0].id] : []);
-  }, [proctorProfile, clinicalSites]);
+  }, [proctorProfile, clinicalSites, currentUser.assignedSiteCode]);
 
   const assignedSiteSchedule = useMemo(
     () => scheduleEvents.filter((ev) => assignedSiteIds.has(ev.siteId)),
