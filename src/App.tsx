@@ -5372,41 +5372,93 @@ export default function App() {
     triggerToast('All notifications marked as read.');
   };
 
-  // Admin: Assign Proctor to Schedule Event (resolves shortfall or 4:1 ratio alert)
-  const handleAssignProctorToScheduleEvent = (eventId: string, proctorId: string) => {
+  // Admin: Assign Proctor to Schedule Event (resolves shortfall or 4:1 ratio alert across single shift or entire site rotation)
+  const handleAssignProctorToScheduleEvent = (
+    eventId: string,
+    proctorId: string,
+    applyToAllSiteShortfalls = true
+  ) => {
     if (!currentUser) return;
     const ev = effectiveScheduleEvents.find((e) => e.id === eventId);
     const prc = proctors.find((p) => p.id === proctorId);
-    if (!ev || !prc) return;
+    if (!ev || !prc) {
+      triggerToast('Select a valid proctor and schedule shift to resolve coverage.', 'error');
+      return;
+    }
 
     const assignedAt = new Date().toLocaleString() + ' EST';
-    setScheduleEvents((prev) => {
-      const existsInBase = prev.some((item) => item.id === eventId);
-      const applyProctor = (item: ScheduleEvent): ScheduleEvent => {
-        const activeCount = item.students.filter(
-          (st) => !(item.absentStudents || []).some((a) => a.studentId === st.id)
-        ).length;
-        return {
-          ...item,
-          proctorId: prc.id,
-          proctorName: prc.name,
-          proctorShortName: prc.shortName || prc.name.split(',')[0],
-          proctorRole: prc.role || 'SITE_PROCTOR',
-          status: activeCount > 4 ? ('Ratio Alert' as const) : ('Covered' as const),
-        };
+    const applyProctor = (item: ScheduleEvent): ScheduleEvent => {
+      const activeCount = item.students.filter(
+        (st) => !(item.absentStudents || []).some((a) => a.studentId === st.id)
+      ).length;
+      return {
+        ...item,
+        proctorId: prc.id,
+        proctorName: prc.name,
+        proctorShortName: prc.shortName || prc.name.split(',')[0],
+        proctorRole: prc.role || 'SITE_PROCTOR',
+        status: activeCount > 4 ? ('Ratio Alert' as const) : ('Covered' as const),
       };
-      if (existsInBase) {
-        return prev.map((item) => (item.id === eventId ? applyProctor(item) : item));
-      }
-      return [applyProctor(ev), ...prev];
-    });
+    };
+
+    if (applyToAllSiteShortfalls) {
+      const affectedStudentIds = new Set<string>(ev.students.map((s) => s.id));
+      // Update all active rotations at this site missing a proctor (eliminates recurring projected shortfalls)
+      setRotationAssignments((prev) =>
+        prev.map((rot) => {
+          if (
+            rot.active &&
+            rot.siteId === ev.siteId &&
+            (!rot.proctorId || !rot.proctorName || affectedStudentIds.has(rot.studentId))
+          ) {
+            affectedStudentIds.add(rot.studentId);
+            return {
+              ...rot,
+              proctorId: prc.id,
+              proctorName: prc.name,
+            };
+          }
+          return rot;
+        })
+      );
+      // Sync student directory assignedProctorId for affected unassigned students at this site
+      setStudents((prev) =>
+        prev.map((s) =>
+          (affectedStudentIds.has(s.id) || (s.assignedSiteId === ev.siteId && !s.assignedProctorId))
+            ? { ...s, assignedProctorId: prc.id }
+            : s
+        )
+      );
+      // Update all matching base schedule events at this site lacking coverage
+      setScheduleEvents((prev) => {
+        const updated = prev.map((item) =>
+          item.id === eventId || (item.siteId === ev.siteId && !item.proctorName)
+            ? applyProctor(item)
+            : item
+        );
+        if (!updated.some((item) => item.id === eventId)) {
+          updated.unshift(applyProctor(ev));
+        }
+        return updated;
+      });
+    } else {
+      setScheduleEvents((prev) => {
+        const existsInBase = prev.some((item) => item.id === eventId);
+        if (existsInBase) {
+          return prev.map((item) => (item.id === eventId ? applyProctor(item) : item));
+        }
+        return [applyProctor(ev), ...prev];
+      });
+    }
 
     setDispatchedEmails((prev) => [
       {
         id: `EML-${Date.now()}`,
         templateCode: 'PROCTOR_SUPERVISION_ASSIGNED',
         recipient: `${prc.name} (${prc.email})`,
-        subject: `Supervision Assigned: ${ev.siteCode} on ${ev.dayLabel}`,
+        subject: `Supervision Assigned: ${ev.siteCode} (${
+          applyToAllSiteShortfalls ? 'Active Rotation Block' : ev.dayLabel
+        })`,
         bodyPreview: `You have been assigned to supervise ${ev.students.length} student(s) at ${ev.siteName} (${ev.shiftTime}).`,
         sentAt: assignedAt,
         triggerSource: 'Manual Dispatch',
@@ -5420,7 +5472,9 @@ export default function App() {
       {
         id: `PN-${Date.now()}`,
         type: 'shift',
-        title: `Coverage Assigned: ${ev.siteCode} (${ev.dayLabel})`,
+        title: `Coverage Assigned: ${ev.siteCode} (${
+          applyToAllSiteShortfalls ? 'All Unassigned Shifts' : ev.dayLabel
+        })`,
         detail: `${prc.shortName || prc.name} assigned by Program Admin to cover ${ev.students.length} student(s) (${ev.shiftTime}).`,
         siteCode: ev.siteCode,
         time: 'Just now',
@@ -5433,10 +5487,14 @@ export default function App() {
       currentUser.name,
       currentUser.role,
       'PROCTOR_SHORTFALL_ASSIGNED',
-      `${ev.siteCode} · ${ev.dayLabel}`,
+      `${ev.siteCode} · ${applyToAllSiteShortfalls ? 'All Site Shortfalls' : ev.dayLabel}`,
       `Assigned ${prc.name} (${prc.role || 'SITE_PROCTOR'}) to ${ev.siteName} (${ev.shiftTime}). Confirmation email dispatched.`
     );
-    triggerToast(`Assigned ${prc.shortName || prc.name} to cover ${ev.siteCode} (${ev.dayLabel}).`);
+    triggerToast(
+      applyToAllSiteShortfalls
+        ? `Assigned ${prc.shortName || prc.name} to cover all unassigned shifts at ${ev.siteCode}.`
+        : `Assigned ${prc.shortName || prc.name} to cover ${ev.siteCode} (${ev.dayLabel}).`
+    );
   };
 
   // Admin: Fair & Balanced Cohort Auto-Scheduler (with Wishlist Preference Matching)

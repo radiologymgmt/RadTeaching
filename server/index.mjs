@@ -90,9 +90,9 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '38mb' }));
 
-// Security & Firebase Auth popup compatibility headers
+// Security & Firebase Auth popup compatibility headers (avoid strict COOP blocking popup.closed)
 app.use((req, res, next) => {
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();

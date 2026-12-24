@@ -764,6 +764,7 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
               </div>
               <p className="text-xs text-rose-800 dark:text-rose-300 mt-0.5">
                 {shortfallEvents
+                  .slice(0, 6)
                   .map((ev) => {
                     const c = isShiftShortfallOrRatioAlert(ev, clinicalSites);
                     return `${ev.siteCode} (${ev.dayLabel}${
@@ -771,6 +772,11 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
                     }${c.isRatioExceeded ? ` — ${c.activeStudentCount}:1 Ratio` : ''})`;
                   })
                   .join(' · ')}
+                {shortfallEvents.length > 6
+                  ? ` · +${shortfallEvents.length - 6} more shift${
+                      shortfallEvents.length - 6 === 1 ? '' : 's'
+                    }`
+                  : ''}
               </p>
             </div>
           </div>
