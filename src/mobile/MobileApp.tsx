@@ -40,6 +40,13 @@ import {
   RADIOLOGY_EXAMS,
   STUDENTS_DIRECTORY,
 } from '../data/clinicalData';
+import {
+  evaluateJrcertSupervision,
+  evaluatePracticeCaseGate,
+  getExamCreditBucket,
+  getExamRequirementType,
+  resolveEffectiveLabClearedRegions,
+} from '../data/arrtStandards';
 import { INITIAL_ARRT_QUIZ_QUESTIONS } from '../data/arrtQuizQuestions';
 import {
   appendAuditEventToCloud,
@@ -71,6 +78,7 @@ import {
   OnboardingCredential,
   PartnerJobPosting,
   PracticeCaseEntry,
+  PracticeGateOverride,
   PracticeCaseRole,
   QuizAttempt,
   QuizQuestion,
@@ -234,6 +242,13 @@ export const MobileApp: React.FC = () => {
   const [labClearedRegions, setLabClearedRegions] = useState<Record<string, boolean>>(
     INITIAL_LAB_CLEARED_REGIONS
   );
+  const [cohortLabOverrides, setCohortLabOverrides] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
+  const [studentLabOverrides, setStudentLabOverrides] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
+  const [practiceGateOverrides, setPracticeGateOverrides] = useState<PracticeGateOverride[]>([]);
   const [programHolidays, setProgramHolidays] = useState<ProgramHoliday[]>(
     DEFAULT_NATIONAL_HOLIDAYS
   );
@@ -339,6 +354,9 @@ export const MobileApp: React.FC = () => {
               dosimetryReadings?: DosimetryReading[];
               onboardingCredentials?: OnboardingCredential[];
               labClearedRegions?: Record<string, boolean>;
+              cohortLabOverrides?: Record<string, Record<string, boolean>>;
+              studentLabOverrides?: Record<string, Record<string, boolean>>;
+              practiceGateOverrides?: PracticeGateOverride[];
               incidentReports?: ClinicalIncidentReport[];
               surveyAssignments?: EndOfSiteSurveyAssignment[];
             }
@@ -346,6 +364,9 @@ export const MobileApp: React.FC = () => {
         if (complianceMod?.dosimetryReadings) setDosimetryReadings(complianceMod.dosimetryReadings);
         if (complianceMod?.onboardingCredentials) setOnboardingCredentials(complianceMod.onboardingCredentials);
         if (complianceMod?.labClearedRegions) setLabClearedRegions(complianceMod.labClearedRegions);
+        if (complianceMod?.cohortLabOverrides) setCohortLabOverrides(complianceMod.cohortLabOverrides);
+        if (complianceMod?.studentLabOverrides) setStudentLabOverrides(complianceMod.studentLabOverrides);
+        if (complianceMod?.practiceGateOverrides) setPracticeGateOverrides(complianceMod.practiceGateOverrides);
         if (complianceMod?.incidentReports) setIncidentReports(complianceMod.incidentReports);
         if (complianceMod?.surveyAssignments) setSurveyAssignments(complianceMod.surveyAssignments);
 
@@ -924,6 +945,52 @@ export const MobileApp: React.FC = () => {
     const site = clinicalSites.find((s) => s.id === payload.siteId) || clinicalSites[0];
     const nowIso = new Date().toISOString().slice(0, 10);
     const logId = `LOG-${Date.now()}`;
+    const activeStuProfile = students.find((s) => s.id === activeStudentId);
+    const stdVersion = activeStuProfile?.arrtStandardVersion || '2027';
+    const effectiveLabMap = resolveEffectiveLabClearedRegions({
+      programDefaults: labClearedRegions,
+      cohortOverrides: cohortLabOverrides,
+      studentOverrides: studentLabOverrides,
+      studentId: activeStudentId,
+      cohort: activeStuProfile?.cohort || currentUser?.cohort,
+    });
+    if (effectiveLabMap[payload.exam.region] === false) {
+      const errMsg = `Faculty Anatomy Approval required for "${payload.exam.region}" before requesting a competency. Log a Practice Case instead.`;
+      showToast(errMsg, 'error');
+      throw new Error(errMsg);
+    }
+    const gate = evaluatePracticeCaseGate({
+      studentId: activeStudentId,
+      exam: payload.exam,
+      standardVersion: stdVersion,
+      practiceCases,
+      overrides: practiceGateOverrides,
+    });
+    if (!gate.isUnlocked) {
+      const errMsg = `${getExamRequirementType(payload.exam, stdVersion)} exams require ${gate.requiredCount} verified practice cases before competency submission (${gate.verifiedCount}/${gate.requiredCount} verified).`;
+      showToast(errMsg, 'error');
+      throw new Error(errMsg);
+    }
+    if (payload.mode === 'Simulated' && !payload.exam.simEligible) {
+      const errMsg = `ARRT Rule: "${payload.exam.name}" requires a Live Patient and cannot be simulated.`;
+      showToast(errMsg, 'error');
+      throw new Error(errMsg);
+    }
+    if (payload.mode === 'Simulated' && studentStats.simCount >= 10) {
+      const errMsg = 'ARRT Rule: Maximum of 10 simulated imaging procedures reached.';
+      showToast(errMsg, 'error');
+      throw new Error(errMsg);
+    }
+    const supervision = evaluateJrcertSupervision({
+      exam: payload.exam,
+      repeatRequired: payload.repeatRequired,
+      hasPriorVerifiedCompetency: logs.some(
+        (l) =>
+          l.studentId === activeStudentId &&
+          l.procedureId === payload.exam.id &&
+          l.status === 'Verified'
+      ),
+    });
 
     let attachmentRef = '';
     if (payload.photoFile && firebaseUser) {
@@ -955,12 +1022,18 @@ export const MobileApp: React.FC = () => {
       procedureId: payload.exam.id,
       procedureName: payload.exam.name,
       region: payload.exam.region,
-      reqType: payload.exam.type,
+      reqType: getExamRequirementType(payload.exam, stdVersion),
       siteId: site?.id || 'SITE-NYU',
       siteCode: site?.code || 'NYU',
       siteName: site?.name || 'Clinical Site',
       datePerformed: nowIso,
       patientRef: `DEID-${String(Date.now()).slice(-4)}`,
+      clinicalCaseId: `DEID-${String(Date.now()).slice(-4)}`,
+      creditBucket: getExamCreditBucket(payload.exam),
+      supervisionMode: supervision.supervisionMode,
+      physicalCoPresenceAttested: true,
+      arrtStandardVersion: stdVersion,
+      practiceOverrideId: gate.override?.id,
       mode: payload.mode,
       viewsTaken: payload.views.map((v) => v.viewName).join(', '),
       viewBreakdown: payload.views,
@@ -1410,7 +1483,13 @@ export const MobileApp: React.FC = () => {
           }}
           studentStats={studentStats}
           hourBank={hourBank}
-          labClearedRegions={labClearedRegions}
+          labClearedRegions={resolveEffectiveLabClearedRegions({
+            programDefaults: labClearedRegions,
+            cohortOverrides: cohortLabOverrides,
+            studentOverrides: studentLabOverrides,
+            studentId: activeStudentId,
+            cohort: students.find((s) => s.id === activeStudentId)?.cohort || currentUser.cohort,
+          })}
           gpsBusy={gpsBusy}
           drawerOpen={studentDrawerOpen}
           setDrawerOpen={setStudentDrawerOpen}
@@ -1480,14 +1559,20 @@ export const MobileApp: React.FC = () => {
           }}
           onLogCompetency={handleLogCompetency}
           onAddPracticeCase={(payload) => {
+            const matched = RADIOLOGY_EXAMS.find(
+              (ex) => ex.name.toLowerCase() === payload.examPerformed.trim().toLowerCase()
+            );
             const entry: PracticeCaseEntry = {
               id: `PRC-CASE-${Date.now()}`,
               studentId: activeStudentId,
               studentName: currentUser.name,
+              procedureId: matched?.id,
+              verified: false,
+              verificationStatus: 'Pending Verification',
               ...payload,
             };
             setPracticeCases((prev) => [entry, ...prev]);
-            showToast('Practice case logged.');
+            showToast('Practice case logged (pending Proctor/Tech verification).');
           }}
           onResubmitRejected={(logId) => {
             setLogs((prev) =>

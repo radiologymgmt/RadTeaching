@@ -5,14 +5,18 @@ COPY package.json ./
 RUN npm install --legacy-peer-deps --no-audit --no-fund
 
 COPY . .
-RUN npm run build
+RUN npm run build && npm prune --omit=dev --legacy-peer-deps
 
-FROM nginx:1.27-alpine AS runtime
+FROM node:22-alpine AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
 ENV PORT=8080
-ENV NGINX_ENVSUBST_FILTER=^PORT$
 
-COPY nginx.conf.template /etc/nginx/templates/default.conf.template
-COPY --from=builder /app/dist /usr/share/nginx/html
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/server ./server
+COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 
 EXPOSE 8080
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["node", "server/index.mjs"]

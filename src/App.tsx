@@ -88,9 +88,21 @@ import {
   RADIOLOGY_EXAMS,
   STUDENTS_DIRECTORY,
 } from './data/clinicalData';
+import {
+  ARRT_STANDARD_TARGETS,
+  evaluateJrcertSupervision,
+  evaluatePracticeCaseGate,
+  findCArmFluoroOverlapConflict,
+  getExamCreditBucket,
+  getExamsForStandard,
+  getRequiredPracticeCaseCount,
+  resolveEffectiveLabClearedRegions,
+} from './data/arrtStandards';
 import { INITIAL_ARRT_QUIZ_QUESTIONS } from './data/arrtQuizQuestions';
+import { listStudentCredentialsApi } from './lib/credentialsApi';
 import {
   AdminUserProfile,
+  ArrtStandardVersion,
   QuizAttempt,
   QuizQuestion,
   AuditEvent,
@@ -118,6 +130,8 @@ import {
   LikertRubricScores,
   MakeUpShiftRequest,
   NotificationReply,
+  PracticeGateOverride,
+  StudentCredentialRecord,
   OnboardingCredential,
   PartnerJobPosting,
   PracticeCaseEntry,
@@ -316,9 +330,15 @@ export default function App() {
   const [labClearedRegions, setLabClearedRegions] = useState<Record<string, boolean>>(
     INITIAL_LAB_CLEARED_REGIONS
   );
+  const [cohortLabOverrides, setCohortLabOverrides] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
   const [studentLabOverrides, setStudentLabOverrides] = useState<
     Record<string, Record<string, boolean>>
   >({});
+  const [practiceGateOverrides, setPracticeGateOverrides] = useState<PracticeGateOverride[]>([]);
+  const [studentCredentials, setStudentCredentials] = useState<StudentCredentialRecord[]>([]);
+  const [aiPreScreeningEnabled, setAiPreScreeningEnabled] = useState<boolean>(true);
   const [makeUpRequests, setMakeUpRequests] = useState<MakeUpShiftRequest[]>(
     INITIAL_MAKEUP_SHIFT_REQUESTS
   );
@@ -1060,7 +1080,9 @@ export default function App() {
               onboardingCredentials?: OnboardingCredential[];
               remediationPlans?: RemediationPlan[];
               labClearedRegions?: Record<string, boolean>;
+              cohortLabOverrides?: Record<string, Record<string, boolean>>;
               studentLabOverrides?: Record<string, Record<string, boolean>>;
+              practiceGateOverrides?: PracticeGateOverride[];
               incidentReports?: ClinicalIncidentReport[];
               didacticCourses?: DidacticCourseMapping[];
               surveyAssignments?: EndOfSiteSurveyAssignment[];
@@ -1078,8 +1100,14 @@ export default function App() {
         if (complianceMod?.labClearedRegions) {
           setLabClearedRegions(complianceMod.labClearedRegions);
         }
+        if (complianceMod?.cohortLabOverrides) {
+          setCohortLabOverrides(complianceMod.cohortLabOverrides);
+        }
         if (complianceMod?.studentLabOverrides) {
           setStudentLabOverrides(complianceMod.studentLabOverrides);
+        }
+        if (complianceMod?.practiceGateOverrides) {
+          setPracticeGateOverrides(complianceMod.practiceGateOverrides);
         }
         if (complianceMod?.incidentReports) setIncidentReports(complianceMod.incidentReports);
         if (complianceMod?.didacticCourses) setDidacticCourses(complianceMod.didacticCourses);
@@ -1101,8 +1129,12 @@ export default function App() {
               customFormSubmissions?: CustomFormSubmission[];
               cohortOutcomes?: CohortOutcomeRecord[];
               partnerJobs?: PartnerJobPosting[];
+              aiPreScreeningEnabled?: boolean;
             }
           | undefined;
+        if (typeof configMod?.aiPreScreeningEnabled === 'boolean') {
+          setAiPreScreeningEnabled(configMod.aiPreScreeningEnabled);
+        }
         if (configMod?.emailTemplates) setEmailTemplates(configMod.emailTemplates);
         if (configMod?.dispatchedEmails) setDispatchedEmails(configMod.dispatchedEmails);
         if (configMod?.sharedDocuments) setSharedDocuments(configMod.sharedDocuments);
@@ -1290,7 +1322,9 @@ export default function App() {
         onboardingCredentials,
         remediationPlans,
         labClearedRegions,
+        cohortLabOverrides,
         studentLabOverrides,
+        practiceGateOverrides,
         incidentReports,
         didacticCourses,
         surveyAssignments,
@@ -1308,6 +1342,7 @@ export default function App() {
         customFormSubmissions,
         cohortOutcomes,
         partnerJobs,
+        aiPreScreeningEnabled,
       },
       notifications: { proctorInAppAlerts, auditLogs },
     };
@@ -1368,7 +1403,9 @@ export default function App() {
     onboardingCredentials,
     remediationPlans,
     labClearedRegions,
+    cohortLabOverrides,
     studentLabOverrides,
+    practiceGateOverrides,
     incidentReports,
     didacticCourses,
     surveyAssignments,
@@ -1384,9 +1421,29 @@ export default function App() {
     customFormSubmissions,
     cohortOutcomes,
     partnerJobs,
+    aiPreScreeningEnabled,
     proctorInAppAlerts,
     auditLogs,
   ]);
+
+  // Hydrate server-backed uploaded student compliance credentials (/api/credentials)
+  useEffect(() => {
+    if (!authReady || !firebaseUser) {
+      setStudentCredentials([]);
+      return;
+    }
+    let cancelled = false;
+    void listStudentCredentialsApi()
+      .then((list) => {
+        if (!cancelled) setStudentCredentials(list);
+      })
+      .catch((err) => {
+        console.warn('Credentials API unavailable in current environment:', err?.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, currentUser?.id, currentUser?.role]);
 
   const handleGoogleSignIn = async () => {
     setIsGoogleAuthBusy(true);
@@ -1612,20 +1669,17 @@ export default function App() {
     [scheduleEvents, rotationAssignments, clinicalSites, students, proctors, programHolidays]
   );
 
-  // Filtered Radiology Exams for Student Search + Interactive Anatomical Body-Map
-  const filteredRadiologyExams = useMemo(() => {
-    return RADIOLOGY_EXAMS.filter((exam) => {
-      const matchesRegion = examMatchesRegionFilter(exam.region, selectedRegionFilter);
-      const matchesQuery =
-        exam.name.toLowerCase().includes(examSearchQuery.toLowerCase()) ||
-        exam.region.toLowerCase().includes(examSearchQuery.toLowerCase());
-      return matchesRegion && matchesQuery;
-    });
-  }, [examSearchQuery, selectedRegionFilter]);
-
   // Active Student & Proctor identities (strictly tied to signed-in user or Admin View-As selection)
   const activeStudentId =
     currentUser?.role === 'Student' ? currentUser.id : DEMO_USERS.student.id;
+  const activeStudentProfile = useMemo(
+    () => students.find((s) => s.id === activeStudentId),
+    [students, activeStudentId]
+  );
+  const activeStudentStandardVersion: ArrtStandardVersion =
+    activeStudentProfile?.arrtStandardVersion ||
+    currentUser?.arrtStandardVersion ||
+    '2027';
   const activeStudentName =
     currentUser?.role === 'Student' ? currentUser.name : DEMO_USERS.student.name;
   const activeStudentShort =
@@ -1634,8 +1688,20 @@ export default function App() {
       : DEMO_USERS.student.shortName || 'Maya L.';
   const activeStudentCohort =
     currentUser?.role === 'Student'
-      ? currentUser.cohort || 'Class of 2027 - Cohort A'
+      ? currentUser.cohort || activeStudentProfile?.cohort || 'Class of 2027 - Cohort A'
       : DEMO_USERS.student.cohort || 'Class of 2027 - Cohort A';
+
+  // Filtered Radiology Exams for Student Search + Interactive Anatomical Body-Map (versioned per student)
+  const filteredRadiologyExams = useMemo(() => {
+    const standardExams = getExamsForStandard(activeStudentStandardVersion);
+    return standardExams.filter((exam) => {
+      const matchesRegion = examMatchesRegionFilter(exam.region, selectedRegionFilter);
+      const matchesQuery =
+        exam.name.toLowerCase().includes(examSearchQuery.toLowerCase()) ||
+        exam.region.toLowerCase().includes(examSearchQuery.toLowerCase());
+      return matchesRegion && matchesQuery;
+    });
+  }, [examSearchQuery, selectedRegionFilter, activeStudentStandardVersion]);
   const activeStudentProctorId =
     currentUser?.role === 'Student'
       ? currentUser.assignedProctorId || proctors[0]?.id || DEMO_USERS.proctor.id
@@ -1656,9 +1722,10 @@ export default function App() {
     [assessments, activeStudentId]
   );
 
-  // Computed Clinical Compliance Metrics (for Maya Lin)
+  // Computed Clinical Compliance Metrics (versioned per active student's ARRT 2022/2027 enrollment)
   const studentStats = useMemo(() => {
     const verified = primaryStudentLogs.filter((l) => l.status === 'Verified');
+    const targets = ARRT_STANDARD_TARGETS[activeStudentStandardVersion];
     const repeatCount = primaryStudentLogs.filter((l) => l.repeatRequired).length;
     const repeatRatePercent =
       primaryStudentLogs.length > 0
@@ -1673,11 +1740,17 @@ export default function App() {
       electiveImgCount: verified.filter((l) => l.reqType === 'Elective').length,
       headElectives: verified.filter((l) => l.region === 'Head').length,
       verifiedFluoro: verified.filter((l) => l.region === 'Fluoroscopy Studies').length,
-      simCount: primaryStudentLogs.filter((l) => l.mode === 'Simulated').length,
+      verifiedCArm: verified.filter((l) => l.region === 'Mobile C-Arm Studies').length,
+      simCount: primaryStudentLogs.filter(
+        (l) => l.mode === 'Simulated' && l.status !== 'Rejected'
+      ).length,
       repeatCount,
       repeatRatePercent,
+      arrtStandardVersion: activeStudentStandardVersion,
+      mandatoryTarget: targets.mandatoryTarget,
+      electiveTarget: targets.electiveTarget,
     };
-  }, [primaryStudentLogs, certRecords]);
+  }, [primaryStudentLogs, certRecords, activeStudentStandardVersion]);
 
   // Site Analytics Matrix
   const siteAnalytics = useMemo(() => {
@@ -1696,7 +1769,10 @@ export default function App() {
   const handleStudentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
-    const proc = RADIOLOGY_EXAMS.find((p) => p.id === selectedProcId);
+    const standardCatalog = getExamsForStandard(activeStudentStandardVersion);
+    const proc =
+      standardCatalog.find((p) => p.id === selectedProcId) ||
+      RADIOLOGY_EXAMS.find((p) => p.id === selectedProcId);
     // Strict Active Check-In Site Lock: if checked in via geofence, enforce checked-in site
     const activeStudentShift = attendanceRecords.find(
       (r) => r.studentId === activeStudentId && r.status === 'Active'
@@ -1709,24 +1785,67 @@ export default function App() {
       return;
     }
 
-    const effectiveStudentLabMap = {
-      ...labClearedRegions,
-      ...(studentLabOverrides[activeStudentId] || {}),
-    };
+    // 1. 3-Tier Faculty Anatomy Approval Gate (Individual -> Cohort -> Program Default)
+    const effectiveStudentLabMap = resolveEffectiveLabClearedRegions({
+      programDefaults: labClearedRegions,
+      cohortOverrides: cohortLabOverrides,
+      studentOverrides: studentLabOverrides,
+      studentId: activeStudentId,
+      cohort: activeStudentCohort,
+    });
     if (effectiveStudentLabMap[proc.region] === false) {
       triggerToast(
-        `Didactic Readiness Gate: "${proc.region}" is currently Practice Only (Lab Pending). Switch to Quick Case List mode to log non-competency volume until lab clearance is granted.`,
+        `Faculty Anatomy Approval Gate: "${proc.region}" is currently Practice Only. Log Practice Cases until an Admin or Clinical Instructor approves this anatomy.`,
         'error'
       );
       return;
     }
 
+    // 2. Verified Pre-Competency Practice Case Prerequisite Gate (3 Mandatory / 2 Elective or Signed Faculty Override)
+    const practiceGate = evaluatePracticeCaseGate({
+      studentId: activeStudentId,
+      exam: proc,
+      standardVersion: activeStudentStandardVersion,
+      practiceCases,
+      overrides: practiceGateOverrides,
+    });
+    if (!practiceGate.isUnlocked) {
+      triggerToast(
+        `Practice Case Prerequisite: "${proc.name}" (${proc.type}) requires ${practiceGate.requiredCount} proctor/faculty-verified practice cases before competency submission (${practiceGate.verifiedCount}/${practiceGate.requiredCount} verified).`,
+        'error'
+      );
+      return;
+    }
+
+    // 3. Strict Live vs. Simulation Compliance & 10-Imaging Cap (General Patient Care excluded)
     if (execMode === 'Simulated' && !proc.simEligible) {
-      triggerToast(`Compliance Block: "${proc.name}" is NOT eligible for simulation.`, 'error');
+      triggerToast(
+        `ARRT Compliance Block: "${proc.name}" requires a Live Patient and is NOT eligible for simulation.`,
+        'error'
+      );
       return;
     }
     if (execMode === 'Simulated' && studentStats.simCount >= 10) {
-      triggerToast('Compliance Block: Maximum of 10 imaging simulations reached.', 'error');
+      triggerToast(
+        'ARRT Compliance Block: Maximum of 10 simulated imaging procedures reached (General Patient Care excluded).',
+        'error'
+      );
+      return;
+    }
+
+    // 4. Explicit ARRT C-Arm vs. Fluoroscopy Single-Credit Non-Overlap Guard
+    const creditBucket = getExamCreditBucket(proc);
+    const overlapConflict = findCArmFluoroOverlapConflict({
+      logs,
+      studentId: activeStudentId,
+      clinicalCaseId: patientRef,
+      targetBucket: creditBucket,
+    });
+    if (overlapConflict) {
+      triggerToast(
+        `ARRT Non-Overlap Block: Case ID "${patientRef}" was already credited under ${overlapConflict.region} (${overlapConflict.procedureName}). One clinical event cannot count for both Fluoroscopy and Mobile C-Arm.`,
+        'error'
+      );
       return;
     }
 
@@ -1745,11 +1864,20 @@ export default function App() {
 
     if (!studentAttestChecked) {
       triggerToast(
-        'You must sign the Student Truthfulness & In-Person Attestation before submitting.',
+        'You must sign the Student Truthfulness & JRCERT Physical Co-Presence Attestation before submitting.',
         'error'
       );
       return;
     }
+
+    const hasPriorVerifiedComp = primaryStudentLogs.some(
+      (l) => l.procedureId === proc.id && l.status === 'Verified'
+    );
+    const supervision = evaluateJrcertSupervision({
+      exam: proc,
+      repeatRequired,
+      hasPriorVerifiedCompetency: hasPriorVerifiedComp,
+    });
 
     const sanitizedViews = viewEntries.filter((v) => v.viewName.trim());
     const derivedViewsSummary =
@@ -1763,9 +1891,9 @@ export default function App() {
 
     const newLog: CompetencyLog = {
       id: `LOG-${1000 + logs.length + 1}`,
-      studentId: currentUser.id,
-      studentName: currentUser.name,
-      assignedProctorId: currentUser.assignedProctorId || 'PRC-109',
+      studentId: activeStudentId,
+      studentName: activeStudentName,
+      assignedProctorId: activeStudentProctorId || 'PRC-109',
       procedureId: proc.id,
       procedureName: proc.name,
       region: proc.region,
@@ -1775,6 +1903,12 @@ export default function App() {
       siteName: site.name,
       datePerformed,
       patientRef,
+      clinicalCaseId: patientRef.trim(),
+      creditBucket,
+      supervisionMode: supervision.supervisionMode,
+      physicalCoPresenceAttested: true,
+      arrtStandardVersion: activeStudentStandardVersion,
+      practiceOverrideId: practiceGate.override?.id,
       mode: execMode,
       viewsTaken: derivedViewsSummary,
       viewBreakdown: sanitizedViews.length > 0 ? sanitizedViews : undefined,
@@ -2613,15 +2747,28 @@ export default function App() {
     );
   };
 
-  // Admin: Toggle Didactic Lab Cleared vs Practice Only (Program Default OR Per-Student Override)
-  const handleToggleLabRegion = (region: string, studentId?: string) => {
+  // Faculty (Admins & Clinical Instructors): 3-Tier Anatomy Approval Gate (Program Default -> Cohort -> Student)
+  const handleToggleLabRegion = (region: string, studentId?: string, cohortName?: string) => {
     if (!currentUser) return;
+    const isFacultyActor =
+      isAdminAccount ||
+      currentUser.role === 'Admin' ||
+      currentUser.clinicalRole === 'CLINICAL_INSTRUCTOR';
+    if (!isFacultyActor) {
+      triggerToast('Only Admins and Clinical Instructors can modify Faculty Anatomy Approvals.', 'error');
+      return;
+    }
+
     if (studentId) {
       const targetStudent = students.find((s) => s.id === studentId);
-      const currentOverride = studentLabOverrides[studentId]?.[region];
-      const currentVal =
-        currentOverride !== undefined ? currentOverride : labClearedRegions[region] !== false;
-      const nextVal = !currentVal;
+      const effectiveMap = resolveEffectiveLabClearedRegions({
+        programDefaults: labClearedRegions,
+        cohortOverrides: cohortLabOverrides,
+        studentOverrides: studentLabOverrides,
+        studentId,
+        cohort: targetStudent?.cohort,
+      });
+      const nextVal = effectiveMap[region] === false;
 
       setStudentLabOverrides((prev) => ({
         ...prev,
@@ -2634,15 +2781,46 @@ export default function App() {
       appendAudit(
         currentUser.name,
         currentUser.role,
-        'STUDENT_LAB_CLEARANCE_OVERRIDE',
+        'STUDENT_ANATOMY_APPROVAL_OVERRIDE',
         `${targetStudent?.name || studentId} · ${region}`,
-        `Set individual student didactic gate to ${
-          nextVal ? 'Lab Cleared (Competency Eligible)' : 'Practice Only (Lab Pending)'
+        `Faculty set individual student anatomy approval to ${
+          nextVal ? 'Approved (Competencies Open)' : 'Practice Cases Only'
         }.`
       );
       triggerToast(
         `${targetStudent?.shortName || studentId} · ${region} set to ${
-          nextVal ? 'Lab Cleared' : 'Practice Only (Lab Pending)'
+          nextVal ? 'Faculty Approved' : 'Practice Cases Only'
+        }.`
+      );
+      return;
+    }
+
+    if (cohortName) {
+      const currentCohortVal = cohortLabOverrides[cohortName]?.[region];
+      const currentVal =
+        currentCohortVal !== undefined ? currentCohortVal : labClearedRegions[region] !== false;
+      const nextVal = !currentVal;
+
+      setCohortLabOverrides((prev) => ({
+        ...prev,
+        [cohortName]: {
+          ...(prev[cohortName] || {}),
+          [region]: nextVal,
+        },
+      }));
+
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'COHORT_ANATOMY_APPROVAL_UPDATED',
+        `${cohortName} · ${region}`,
+        `Faculty set cohort anatomy approval to ${
+          nextVal ? 'Approved (Competencies Open)' : 'Practice Cases Only'
+        }.`
+      );
+      triggerToast(
+        `${cohortName} · ${region} set to ${
+          nextVal ? 'Faculty Approved' : 'Practice Cases Only'
         }.`
       );
       return;
@@ -2654,15 +2832,34 @@ export default function App() {
     appendAudit(
       currentUser.name,
       currentUser.role,
-      'DIDACTIC_LAB_CLEARANCE_UPDATED',
+      'FACULTY_ANATOMY_DEFAULT_UPDATED',
       `${region} Procedures (Program Default)`,
-      `Didactic readiness gate changed to ${
-        nextCleared ? 'Lab Cleared (Competency Eligible)' : 'Practice Only (Lab Pending)'
+      `Program default anatomy gate changed to ${
+        nextCleared ? 'Approved (Competencies Open)' : 'Practice Cases Only'
       }.`
     );
     triggerToast(
-      `${region} set to ${nextCleared ? 'Lab Cleared' : 'Practice Only (Lab Pending)'}.`
+      `${region} Program Default set to ${
+        nextCleared ? 'Faculty Approved' : 'Practice Cases Only'
+      }.`
     );
+  };
+
+  const handleResetCohortLabOverrides = (cohortName: string) => {
+    if (!currentUser) return;
+    setCohortLabOverrides((prev) => {
+      const copy = { ...prev };
+      delete copy[cohortName];
+      return copy;
+    });
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'COHORT_ANATOMY_OVERRIDES_RESET',
+      cohortName,
+      'Cleared cohort-level anatomy overrides; restored Program Default approvals.'
+    );
+    triggerToast(`Restored Program Default anatomy approvals for ${cohortName}.`);
   };
 
   const handleResetStudentLabOverrides = (studentId: string) => {
@@ -2678,11 +2875,147 @@ export default function App() {
       currentUser.role,
       'STUDENT_LAB_OVERRIDES_RESET',
       `${targetStudent?.name || studentId}`,
-      'Cleared individual student lab readiness overrides; restored Program Default clearance.'
+      'Cleared individual student lab readiness overrides; restored inherited Cohort/Program approval.'
     );
     triggerToast(
-      `Restored Program Default lab clearances for ${targetStudent?.shortName || studentId}.`
+      `Restored inherited anatomy approvals for ${targetStudent?.shortName || studentId}.`
     );
+  };
+
+  // Faculty-Signed Auditable Override for Pre-Comp Practice Case Prerequisite
+  const handleCreatePracticeOverride = (payload: {
+    studentId: string;
+    procedureId: string;
+    reason: string;
+  }) => {
+    if (!currentUser) return;
+    const isFacultyActor =
+      isAdminAccount ||
+      currentUser.role === 'Admin' ||
+      currentUser.clinicalRole === 'CLINICAL_INSTRUCTOR';
+    if (!isFacultyActor) {
+      triggerToast('Only Admins and Clinical Instructors can issue Faculty Overrides.', 'error');
+      return;
+    }
+    const targetStudent = students.find((s) => s.id === payload.studentId);
+    const version = targetStudent?.arrtStandardVersion || '2027';
+    const exam = getExamsForStandard(version).find((e) => e.id === payload.procedureId);
+    if (!targetStudent || !exam) return;
+
+    const requiredCount = getRequiredPracticeCaseCount(exam, version);
+    const verifiedCountAtOverride = practiceCases.filter(
+      (c) =>
+        c.studentId === targetStudent.id &&
+        (c.procedureId === exam.id || c.examPerformed === exam.name) &&
+        (c.verified === true || c.verificationStatus === 'Verified')
+    ).length;
+
+    const overrideRec: PracticeGateOverride = {
+      id: `OVRD-${Date.now().toString().slice(-6)}`,
+      studentId: targetStudent.id,
+      studentName: targetStudent.name,
+      procedureId: exam.id,
+      procedureName: exam.name,
+      requiredCount,
+      verifiedCountAtOverride,
+      reason: payload.reason,
+      signedByName: currentUser.name,
+      signedByRole:
+        currentUser.clinicalRole === 'CLINICAL_INSTRUCTOR' && currentUser.role !== 'Admin'
+          ? 'CLINICAL_INSTRUCTOR'
+          : 'ADMIN',
+      signedById: currentUser.id,
+      signedAt: new Date().toLocaleString() + ' EST',
+    };
+
+    setPracticeGateOverrides((prev) => [
+      overrideRec,
+      ...prev.filter(
+        (ov) => !(ov.studentId === overrideRec.studentId && ov.procedureId === overrideRec.procedureId)
+      ),
+    ]);
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'FACULTY_PRACTICE_GATE_OVERRIDE',
+      `${targetStudent.name} · ${exam.name} (${overrideRec.id})`,
+      `Signed override (${verifiedCountAtOverride}/${requiredCount} verified) | Justification: ${payload.reason}`
+    );
+    triggerToast(`Signed Faculty Override recorded for ${targetStudent.name} · ${exam.name}.`);
+  };
+
+  // Proctor / Site Staff Tech / Clinical Instructor / Admin: Verify Student Practice Case
+  const handleVerifyPracticeCase = (practiceCaseId: string) => {
+    if (!currentUser) return;
+    const target = practiceCases.find((p) => p.id === practiceCaseId);
+    if (!target) return;
+    const verifiedAt = new Date().toLocaleString() + ' EST';
+    setPracticeCases((prev) =>
+      prev.map((pc) =>
+        pc.id === practiceCaseId
+          ? {
+              ...pc,
+              verified: true,
+              verificationStatus: 'Verified',
+              verifiedBy: currentUser.name,
+              verifiedByRole: currentUser.clinicalRole || currentUser.role,
+              verifiedAt,
+            }
+          : pc
+      )
+    );
+    appendAudit(
+      currentUser.name,
+      currentUser.role,
+      'PRACTICE_CASE_VERIFIED',
+      `${target.id} (${target.examPerformed})`,
+      `Verified practice case for ${target.studentName} at ${target.siteName} (counts toward 3/2 pre-comp prerequisite).`
+    );
+    triggerToast(`Verified practice case "${target.examPerformed}" for ${target.studentName}.`);
+  };
+
+  const handleCredentialUploaded = (record: StudentCredentialRecord) => {
+    setStudentCredentials((prev) => [record, ...prev.filter((c) => c.id !== record.id)]);
+    if (currentUser) {
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'STUDENT_CREDENTIAL_UPLOADED',
+        `${record.id} (${record.title})`,
+        `Category: ${record.category} | File: ${record.fileName} | Status: ${record.status}`
+      );
+    }
+  };
+
+  const handleCredentialUpdated = (updated: StudentCredentialRecord) => {
+    setStudentCredentials((prev) => [updated, ...prev.filter((c) => c.id !== updated.id)]);
+    if (currentUser) {
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        updated.status === 'APPROVED'
+          ? 'STUDENT_CREDENTIAL_APPROVED_LOCKED'
+          : 'STUDENT_CREDENTIAL_REVIEWED',
+        `${updated.id} (${updated.title})`,
+        `Student: ${updated.studentName} | Status: ${updated.status} | Notes: ${
+          updated.facultyNotes || 'None'
+        }`
+      );
+    }
+  };
+
+  const handleCredentialDeleted = (credId: string) => {
+    const existing = studentCredentials.find((c) => c.id === credId);
+    setStudentCredentials((prev) => prev.filter((c) => c.id !== credId));
+    if (currentUser && existing) {
+      appendAudit(
+        currentUser.name,
+        currentUser.role,
+        'STUDENT_CREDENTIAL_DELETED',
+        `${credId} (${existing.title})`,
+        `Deleted unapproved compliance upload for ${existing.studentName}.`
+      );
+    }
   };
 
   // Student: Submit Make-Up Shift Request for Missed or Left-Early Attendance Flag
@@ -2829,8 +3162,9 @@ export default function App() {
     return true;
   };
 
-  // Student Practice / Assisted Clinical Case Log
+  // Student Practice / Assisted Clinical Case Log (Starts Pending Verification; Proctor/Tech/Faculty verifies for 3/2 gate)
   const handleAddPracticeCase = (payload: {
+    procedureId?: string;
     examPerformed: string;
     region: string;
     siteName: string;
@@ -2839,11 +3173,24 @@ export default function App() {
     learningTakeaways: string;
   }) => {
     if (!currentUser) return;
+    const matchedProc =
+      RADIOLOGY_EXAMS.find((e) => e.id === payload.procedureId) ||
+      RADIOLOGY_EXAMS.find(
+        (e) => e.name.toLowerCase() === payload.examPerformed.trim().toLowerCase()
+      );
     const entry: PracticeCaseEntry = {
       id: `PRAC-${200 + practiceCases.length + 1}`,
       studentId: activeStudentId,
       studentName: activeStudentName,
-      ...payload,
+      procedureId: payload.procedureId || matchedProc?.id,
+      examPerformed: payload.examPerformed,
+      region: payload.region,
+      siteName: payload.siteName,
+      date: payload.date,
+      studentRole: payload.studentRole,
+      learningTakeaways: payload.learningTakeaways,
+      verified: false,
+      verificationStatus: 'Pending Verification',
     };
     setPracticeCases((prev) => [entry, ...prev]);
     appendAudit(
@@ -2851,9 +3198,11 @@ export default function App() {
       'Student',
       'PRACTICE_CASE_LOGGED',
       `${entry.id} (${entry.examPerformed})`,
-      `Role: ${entry.studentRole} | Site: ${entry.siteName} | Date: ${entry.date}`
+      `Role: ${entry.studentRole} | Site: ${entry.siteName} | Date: ${entry.date} | Status: Pending Proctor Verification`
     );
-    triggerToast(`Practice case "${entry.examPerformed}" added to your clinical volume log.`);
+    triggerToast(
+      `Practice case "${entry.examPerformed}" logged (awaiting Proctor/Tech verification toward pre-comp prerequisite).`
+    );
   };
 
   // Student Radiation Dosimetry (TLD / Luxel Badge) & Automatic ALARA Level I Flag
@@ -3260,11 +3609,16 @@ export default function App() {
       id: newId,
       isNumber: payload.isNumber,
       name: payload.name,
+      firstName: payload.firstName,
+      middleName: payload.middleName,
+      lastName: payload.lastName,
+      shortName: `${payload.firstName} ${payload.lastName[0]?.toUpperCase() || ''}.`.trim(),
       email: resolvedEmail,
       loginUsername: payload.loginUsername || undefined,
       phone: payload.phone,
       address: payload.address,
       cohort: payload.cohort,
+      arrtStandardVersion: payload.arrtStandardVersion || '2027',
       pendingAssignment: isPending,
       assignedSiteId: site ? site.id : 'SITE-UNASSIGNED',
       assignedSite: site ? site.name : 'Pending Assignment',
@@ -3353,6 +3707,10 @@ export default function App() {
     const newProctor: ProctorProfile = {
       id: newId,
       name: payload.name,
+      firstName: payload.firstName,
+      middleName: payload.middleName,
+      lastName: payload.lastName,
+      shortName: `${payload.firstName} ${payload.lastName[0]?.toUpperCase() || ''}.`.trim(),
       email: resolvedEmail,
       loginUsername: payload.loginUsername || undefined,
       phone: payload.phone || undefined,
@@ -3398,6 +3756,9 @@ export default function App() {
     const created: AdminUserProfile = {
       id: newId,
       name: payload.name,
+      firstName: payload.firstName,
+      middleName: payload.middleName,
+      lastName: payload.lastName,
       email: resolvedEmail,
       loginUsername: payload.loginUsername || undefined,
       phone: payload.phone || undefined,
@@ -3439,6 +3800,9 @@ export default function App() {
     const created: ClinicalInstructorProfile = {
       id: newId,
       name: payload.name,
+      firstName: payload.firstName,
+      middleName: payload.middleName,
+      lastName: payload.lastName,
       email: resolvedEmail,
       loginUsername: payload.loginUsername || undefined,
       phone: payload.phone || undefined,
@@ -3495,6 +3859,9 @@ export default function App() {
     const created: CoveringTechnologist = {
       id: newId,
       name: payload.name,
+      firstName: payload.firstName,
+      middleName: payload.middleName,
+      lastName: payload.lastName,
       email: resolvedEmail,
       loginUsername: payload.loginUsername || undefined,
       phone: payload.phone || undefined,
@@ -3552,12 +3919,17 @@ export default function App() {
           ? {
               ...s,
               name: payload.name,
+              firstName: payload.firstName,
+              middleName: payload.middleName,
+              lastName: payload.lastName,
+              shortName: `${payload.firstName} ${payload.lastName[0]?.toUpperCase() || ''}.`.trim(),
               email: resolvedEmail,
               loginUsername: payload.loginUsername || s.loginUsername,
               isNumber: payload.isNumber,
               phone: payload.phone,
               address: payload.address,
               cohort: payload.cohort,
+              arrtStandardVersion: payload.arrtStandardVersion || s.arrtStandardVersion || '2027',
               standing: payload.standing,
               pendingAssignment: isPending,
               assignedSiteId: site ? site.id : 'SITE-UNASSIGNED',
@@ -3666,6 +4038,10 @@ export default function App() {
           ? {
               ...p,
               name: payload.name,
+              firstName: payload.firstName,
+              middleName: payload.middleName,
+              lastName: payload.lastName,
+              shortName: `${payload.firstName} ${payload.lastName[0]?.toUpperCase() || ''}.`.trim(),
               email: resolvedEmail,
               loginUsername: payload.loginUsername || p.loginUsername,
               phone: payload.phone || undefined,
@@ -3714,6 +4090,9 @@ export default function App() {
           ? {
               ...a,
               name: payload.name,
+              firstName: payload.firstName,
+              middleName: payload.middleName,
+              lastName: payload.lastName,
               email: resolvedEmail,
               loginUsername: payload.loginUsername || a.loginUsername,
               phone: payload.phone || undefined,
@@ -3759,6 +4138,9 @@ export default function App() {
           ? {
               ...ins,
               name: payload.name,
+              firstName: payload.firstName,
+              middleName: payload.middleName,
+              lastName: payload.lastName,
               email: resolvedEmail,
               loginUsername: payload.loginUsername || ins.loginUsername,
               phone: payload.phone || undefined,
@@ -3808,6 +4190,9 @@ export default function App() {
           ? {
               ...t,
               name: payload.name,
+              firstName: payload.firstName,
+              middleName: payload.middleName,
+              lastName: payload.lastName,
               email: payload.email || undefined,
               phone: payload.phone || undefined,
               credentials: payload.credentials,
@@ -6703,10 +7088,16 @@ export default function App() {
     unreadProctorNotifications.length,
     unreadInAppProctorCount
   );
-  const effectiveStudentLabRegions = {
-    ...labClearedRegions,
-    ...(studentLabOverrides[activeStudentId] || {}),
-  };
+  const effectiveStudentLabRegions = resolveEffectiveLabClearedRegions({
+    programDefaults: labClearedRegions,
+    cohortOverrides: cohortLabOverrides,
+    studentOverrides: studentLabOverrides,
+    studentId: activeStudentId,
+    cohort: activeStudentCohort,
+  });
+  const primaryStudentUploadedCredentials = studentCredentials.filter(
+    (c) => c.studentId === activeStudentId || c.studentUid === firebaseUser?.uid
+  );
   const topPendingStudentLog = primaryStudentLogs.find((l) => l.status === 'Pending Proctor');
 
   const filteredAdminLogs = logs.filter((l) => {
@@ -7497,6 +7888,13 @@ export default function App() {
             onSubmitCert={handleCertSubmit}
             onResubmitRejected={handleResubmitRejected}
             onAddPracticeCase={handleAddPracticeCase}
+            studentStandardVersion={activeStudentStandardVersion}
+            practiceGateOverrides={practiceGateOverrides}
+            uploadedCredentials={primaryStudentUploadedCredentials}
+            aiPreScreeningEnabled={aiPreScreeningEnabled}
+            onCredentialUploaded={handleCredentialUploaded}
+            onCredentialDeleted={handleCredentialDeleted}
+            onNotify={triggerToast}
             onAddDosimetryReading={handleAddDosimetryReading}
             onAddOnboardingCredential={handleAddOnboardingCredential}
             didacticCourses={didacticCourses}
@@ -7561,6 +7959,22 @@ export default function App() {
             customFormSubmissions={customFormSubmissions}
             onSubmitCustomForm={handleSubmitCustomForm}
             onSubmitIncident={handleSubmitIncident}
+            practiceCases={practiceCases}
+            onVerifyPracticeCase={handleVerifyPracticeCase}
+            labClearedRegions={labClearedRegions}
+            cohortLabOverrides={cohortLabOverrides}
+            studentLabOverrides={studentLabOverrides}
+            didacticCourses={didacticCourses}
+            practiceGateOverrides={practiceGateOverrides}
+            onToggleLabRegion={handleToggleLabRegion}
+            onToggleDidacticCourse={handleToggleDidacticCourse}
+            onResetCohortLabOverrides={handleResetCohortLabOverrides}
+            onResetStudentLabOverrides={handleResetStudentLabOverrides}
+            onCreatePracticeOverride={handleCreatePracticeOverride}
+            studentCredentials={studentCredentials}
+            aiPreScreeningEnabled={aiPreScreeningEnabled}
+            onCredentialUpdated={handleCredentialUpdated}
+            onNotify={triggerToast}
           />
         )}
 
@@ -7586,7 +8000,24 @@ export default function App() {
             attendanceRecords={attendanceRecords}
             makeUpRequests={makeUpRequests}
             labClearedRegions={labClearedRegions}
+            cohortLabOverrides={cohortLabOverrides}
             studentLabOverrides={studentLabOverrides}
+            practiceCases={practiceCases}
+            practiceGateOverrides={practiceGateOverrides}
+            onResetCohortLabOverrides={handleResetCohortLabOverrides}
+            onCreatePracticeOverride={handleCreatePracticeOverride}
+            studentCredentials={studentCredentials}
+            aiPreScreeningEnabled={aiPreScreeningEnabled}
+            onToggleAiPreScreening={(next) => {
+              setAiPreScreeningEnabled(next);
+              triggerToast(
+                next
+                  ? 'Server-side Vertex AI document pre-screening enabled.'
+                  : 'AI document pre-screening paused (manual Faculty review only).'
+              );
+            }}
+            onCredentialUpdated={handleCredentialUpdated}
+            onNotify={triggerToast}
             dosimetryReadings={dosimetryReadings}
             remediationPlans={remediationPlans}
             onboardingCredentials={onboardingCredentials}

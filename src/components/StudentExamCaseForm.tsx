@@ -1,25 +1,39 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  CheckCircle2,
   FileImage,
   Lock,
   Plus,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
+  ARRT_STANDARD_TARGETS,
+  evaluateJrcertSupervision,
+  evaluatePracticeCaseGate,
+  findCArmFluoroOverlapConflict,
+  getExamCreditBucket,
+  getExamsForStandard,
+} from '../data/arrtStandards';
+import {
   INITIAL_DIDACTIC_COURSES,
   PRACTICE_CASE_ROLES,
-  RADIOLOGY_EXAMS,
   REPEAT_REASON_CATEGORIES,
 } from '../data/clinicalData';
 import {
+  ArrtStandardVersion,
   ClinicalSite,
+  CompetencyLog,
   DidacticCourseMapping,
+  PracticeCaseEntry,
   PracticeCaseRole,
+  PracticeGateOverride,
   RadiologyExam,
   RepeatReasonCategory,
   ShiftAttendanceRecord,
@@ -38,8 +52,14 @@ interface StudentExamCaseFormProps {
   studentStats: StudentStats;
   activeShift: ShiftAttendanceRecord | undefined;
   defaultScheduledSiteId: string;
+  activeStudentId?: string;
+  standardVersion?: ArrtStandardVersion;
+  practiceCases?: PracticeCaseEntry[];
+  practiceGateOverrides?: PracticeGateOverride[];
+  studentLogs?: CompetencyLog[];
   onSubmitExam: (e: React.FormEvent) => void;
   onAddPracticeCase: (payload: {
+    procedureId?: string;
     examPerformed: string;
     region: string;
     siteName: string;
@@ -59,11 +79,18 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
   studentStats,
   activeShift,
   defaultScheduledSiteId,
+  activeStudentId = 'STU-2027-04',
+  standardVersion = '2027',
+  practiceCases = [],
+  practiceGateOverrides = [],
+  studentLogs = [],
   onSubmitExam,
   onAddPracticeCase,
 }) => {
   const isMobile = variant === 'mobile';
   const clinicalSelectableSites = clinicalSites.filter((s) => s.code !== 'NO_ASSIGNMENT');
+  const standardExams = getExamsForStandard(standardVersion);
+  const targets = ARRT_STANDARD_TARGETS[standardVersion];
 
   // Strict lock when checked in via geofence; editable default to scheduled site when off-shift
   const isSiteLocked = Boolean(activeShift);
@@ -77,11 +104,62 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
     clinicalSites.find((s) => s.id === effectiveSiteId) || clinicalSelectableSites[0];
 
   const selectedProc =
-    RADIOLOGY_EXAMS.find((p) => p.id === form.selectedProcId) ||
+    standardExams.find((p) => p.id === form.selectedProcId) ||
     filteredRadiologyExams[0] ||
-    RADIOLOGY_EXAMS[0];
+    standardExams[0];
   const isSelectedProcLabPending =
     selectedProc ? labClearedRegions[selectedProc.region] === false : false;
+
+  // Enforce Live Patient automatically whenever a non-simulation-eligible exam is chosen
+  useEffect(() => {
+    if (selectedProc && !selectedProc.simEligible && form.execMode === 'Simulated') {
+      form.setExecMode('Live Patient');
+    }
+  }, [selectedProc, form]);
+
+  const practiceGate = selectedProc
+    ? evaluatePracticeCaseGate({
+        studentId: activeStudentId,
+        exam: selectedProc,
+        standardVersion,
+        practiceCases,
+        overrides: practiceGateOverrides,
+      })
+    : null;
+
+  const hasPriorVerifiedComp = Boolean(
+    selectedProc &&
+      studentLogs.some(
+        (l) =>
+          l.studentId === activeStudentId &&
+          l.procedureId === selectedProc.id &&
+          l.status === 'Verified'
+      )
+  );
+
+  const supervisionEval = selectedProc
+    ? evaluateJrcertSupervision({
+        exam: selectedProc,
+        repeatRequired: form.repeatRequired,
+        hasPriorVerifiedCompetency: hasPriorVerifiedComp,
+      })
+    : null;
+
+  const creditBucket = getExamCreditBucket(selectedProc);
+  const cArmFluoroConflict =
+    selectedProc && form.logMode === 'competency'
+      ? findCArmFluoroOverlapConflict({
+          logs: studentLogs,
+          studentId: activeStudentId,
+          clinicalCaseId: form.patientRef,
+          targetBucket: creditBucket,
+        })
+      : undefined;
+
+  const isCompetencyBlocked =
+    isSelectedProcLabPending ||
+    Boolean(practiceGate && !practiceGate.isUnlocked) ||
+    Boolean(cArmFluoroConflict);
 
   const handleAddViewRow = () => {
     form.setViewEntries((prev) => [
@@ -114,6 +192,7 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
     e.preventDefault();
     if (form.logMode === 'quick_case') {
       onAddPracticeCase({
+        procedureId: selectedProc.id,
         examPerformed: selectedProc.name,
         region: selectedProc.region,
         siteName: effectiveSite?.name || 'NYU Langone Clinical Center',
@@ -197,6 +276,7 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
         selectedRegion={form.selectedRegionFilter}
         onSelectRegion={(region) => form.setSelectedRegionFilter(region)}
         labClearedRegions={labClearedRegions}
+        exams={standardExams}
       />
 
       {/* Row 1: Checked-In Site Lock / Selector + Exam Search + Procedure Dropdown */}
@@ -260,12 +340,11 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
           >
             {filteredRadiologyExams.map((ex) => {
               const cleared = labClearedRegions[ex.region] !== false;
-              const linkedCourse = didacticCourses.find((c) => c.mappedRegions.includes(ex.region));
+              const simTag = ex.simEligible ? 'Live / Sim OK' : 'Live Only';
               return (
                 <option key={ex.id} value={ex.id}>
-                  [{ex.type}] {ex.name}
-                  {linkedCourse ? ` (${linkedCourse.courseCode})` : ''} ·{' '}
-                  {cleared ? 'Lab Cleared' : 'Practice Only (Lab Pending)'}
+                  [{ex.type}] {ex.name} · {simTag} ·{' '}
+                  {cleared ? 'Anatomy Approved' : 'Practice Only'}
                 </option>
               );
             })}
@@ -306,16 +385,63 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
         );
       })()}
 
-      {/* Didactic Lab Readiness Gate Informational Banner */}
+      {/* Selected Procedure ARRT 2027 Metadata Strip (Live vs Sim, Practice Gate, C-Arm vs Fluoro) */}
+      {selectedProc && (
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#041434]/80 border border-slate-200 dark:border-sky-500/20 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200 font-extrabold">
+              {targets.label} · {selectedProc.type}
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md font-extrabold ${
+                selectedProc.simEligible
+                  ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200'
+                  : 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
+              }`}
+            >
+              {selectedProc.simEligible
+                ? `Simulation Eligible (${studentStats.simCount}/${targets.maxImagingSimulations} Used)`
+                : 'Live Patient Only · Simulation Prohibited'}
+            </span>
+            {creditBucket === 'FLUOROSCOPY' && (
+              <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-200 font-extrabold">
+                Fluoroscopy Elective Bucket (Non-Overlap w/ C-Arm)
+              </span>
+            )}
+            {creditBucket === 'MOBILE_C_ARM' && (
+              <span className="px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-200 font-extrabold">
+                Mobile C-Arm Mandatory Bucket (Non-Overlap w/ Fluoro)
+              </span>
+            )}
+          </div>
+          {practiceGate && (
+            <span
+              className={`px-2.5 py-0.5 rounded-md font-extrabold tabular-nums ${
+                practiceGate.isUnlocked
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                  : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
+              }`}
+            >
+              {practiceGate.override
+                ? `Faculty Override (${practiceGate.override.signedByName})`
+                : `Verified Practice Cases: ${practiceGate.verifiedCount}/${practiceGate.requiredCount}${
+                    practiceGate.pendingCount > 0 ? ` (+${practiceGate.pendingCount} pending)` : ''
+                  }`}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Faculty Anatomy Approval Gate Banner */}
       {form.logMode === 'competency' && isSelectedProcLabPending && (
         <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-500/40 text-xs text-amber-900 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-start gap-2 max-w-2xl">
             <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div>
-              <strong>Practice Only (Lab Pending) — {selectedProc.region}:</strong> Didactic lab
-              clearance has not yet been unlocked for this region. Switch to{' '}
-              <strong>Case List</strong> to log it in your Practice Case Log until your Program
-              Director grants lab clearance.
+              <strong>Faculty Anatomy Approval Required — {selectedProc.region}:</strong> You may
+              log <strong>Practice Cases</strong> now to build toward your prerequisite count, but
+              Competency requests remain locked until an Admin or Clinical Instructor approves this
+              anatomy for your cohort or profile.
             </div>
           </div>
           <button
@@ -323,8 +449,81 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
             onClick={() => form.setLogMode('quick_case')}
             className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold cursor-pointer shrink-0"
           >
-            Switch to Case List
+            Log Practice Case Instead
           </button>
+        </div>
+      )}
+
+      {/* Pre-Competency Practice Case Prerequisite Gate Banner (3 Mandatory / 2 Elective) */}
+      {form.logMode === 'competency' &&
+        !isSelectedProcLabPending &&
+        practiceGate &&
+        !practiceGate.isUnlocked && (
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-500/40 text-xs text-amber-900 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2 max-w-2xl">
+              <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <strong>
+                  Practice Case Prerequisite ({practiceGate.verifiedCount}/
+                  {practiceGate.requiredCount} Verified):
+                </strong>{' '}
+                {selectedProc.type} exams require{' '}
+                <strong>{practiceGate.requiredCount} proctor/faculty-verified practice cases</strong>{' '}
+                before requesting a competency sign-off.
+                {practiceGate.pendingCount > 0 && (
+                  <>
+                    {' '}
+                    You currently have <strong>{practiceGate.pendingCount}</strong> unverified
+                    practice case{practiceGate.pendingCount === 1 ? '' : 's'} awaiting proctor or
+                    site tech acknowledgment.
+                  </>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => form.setLogMode('quick_case')}
+              className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold cursor-pointer shrink-0"
+            >
+              Log Practice Case ({practiceGate.remainingNeeded} Needed)
+            </button>
+          </div>
+        )}
+
+      {/* ARRT Fluoroscopy vs Mobile C-Arm Non-Overlap Guard */}
+      {form.logMode === 'competency' && cArmFluoroConflict && (
+        <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/45 border border-rose-300 dark:border-rose-500/45 text-xs text-rose-900 dark:text-rose-100 flex items-start gap-2">
+          <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+          <div>
+            <strong>ARRT C-Arm / Fluoroscopy Non-Overlap Block:</strong> Case ID{' '}
+            <span className="font-mono font-bold">{form.patientRef}</span> was already logged under{' '}
+            <strong>{cArmFluoroConflict.region}</strong> ({cArmFluoroConflict.procedureName}). One
+            clinical event cannot be double-counted for both a Fluoroscopy Elective and a Mobile
+            C-Arm Mandatory competency. Enter a distinct Case ID if this was a separate procedure.
+          </div>
+        </div>
+      )}
+
+      {/* JRCERT Direct Supervision & Physical Co-Presence Banner */}
+      {form.logMode === 'competency' && supervisionEval && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-500/25 text-[11px] text-sky-950 dark:text-sky-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-start gap-2">
+            {supervisionEval.mandatoryDirect ? (
+              <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            )}
+            <div>
+              <strong>JRCERT {supervisionEval.supervisionMode}:</strong>{' '}
+              {supervisionEval.reasons.length > 0
+                ? supervisionEval.reasons.join(' · ')
+                : 'Qualified radiographer immediately available for review & assistance.'}{' '}
+              <span className="opacity-80">
+                (Physical co-presence at the clinical site is mandatory; remote/virtual observation
+                is strictly prohibited.)
+              </span>
+            </div>
+          </div>
         </div>
       )}
 
@@ -416,15 +615,24 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-600 dark:text-sky-300 mb-1">
-                Execution Mode ({studentStats.simCount}/10 Sim)
+                Execution Mode ({studentStats.simCount}/{targets.maxImagingSimulations} Sim)
               </label>
               <select
-                value={form.execMode}
+                value={selectedProc?.simEligible ? form.execMode : 'Live Patient'}
                 onChange={(e) => form.setExecMode(e.target.value)}
                 className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-[#041434] border border-slate-300 dark:border-sky-500/30 text-xs font-semibold text-slate-900 dark:text-white"
               >
                 <option value="Live Patient">Live Patient</option>
-                <option value="Simulated">Simulated (No Beam)</option>
+                <option
+                  value="Simulated"
+                  disabled={!selectedProc?.simEligible || studentStats.simCount >= targets.maxImagingSimulations}
+                >
+                  {!selectedProc?.simEligible
+                    ? 'Simulated — Prohibited by ARRT'
+                    : studentStats.simCount >= targets.maxImagingSimulations
+                    ? 'Simulated — 10/10 Cap Reached'
+                    : 'Simulated (No Beam — Live Human)'}
+                </option>
               </select>
             </div>
             <div>
@@ -640,7 +848,7 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
             />
           </div>
 
-          {/* Truthfulness & In-Person Attestation */}
+          {/* Truthfulness, Physical Co-Presence & Non-Overlap Attestation */}
           <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-sky-50/70 dark:bg-[#041434] border border-sky-200 dark:border-sky-500/30 cursor-pointer">
             <input
               type="checkbox"
@@ -649,19 +857,21 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
               className="mt-0.5 accent-sky-600 dark:accent-sky-400"
             />
             <span className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-              <strong>Student Truthfulness &amp; In-Person Attestation:</strong> I attest that I
-              physically performed this radiology examination at{' '}
-              <strong>{effectiveSite?.name}</strong> under direct observation and that every
-              projection, kVp, mAs, SID, and repeat status entered above is accurate.
+              <strong>Student Truthfulness &amp; JRCERT Physical Co-Presence Attestation:</strong> I
+              attest that both I and my qualified evaluator were physically present at{' '}
+              <strong>{effectiveSite?.name}</strong> (no remote scanning/virtual observation), that
+              every projection, technique, and repeat status is accurate, and that this case is
+              attributed to a single ARRT competency category without C-Arm/Fluoroscopy
+              double-counting.
             </span>
           </label>
 
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={isSelectedProcLabPending}
+              disabled={isCompetencyBlocked}
               className={`px-6 py-2.5 rounded-xl font-extrabold text-xs flex items-center gap-2 transition-all ${
-                isSelectedProcLabPending
+                isCompetencyBlocked
                   ? 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-500 cursor-not-allowed'
                   : 'bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-500 hover:to-blue-600 text-white dark:from-sky-400 dark:to-blue-500 dark:text-[#041434] shadow-md cursor-pointer'
               }`}
@@ -669,7 +879,13 @@ export const StudentExamCaseForm: React.FC<StudentExamCaseFormProps> = ({
               <Sparkles className="w-4 h-4" />
               <span>
                 {isSelectedProcLabPending
-                  ? 'Lab Clearance Required (Use Case List)'
+                  ? 'Faculty Anatomy Approval Required (Use Case List)'
+                  : practiceGate && !practiceGate.isUnlocked
+                  ? `Complete ${practiceGate.remainingNeeded} More Verified Practice Case${
+                      practiceGate.remainingNeeded === 1 ? '' : 's'
+                    }`
+                  : cArmFluoroConflict
+                  ? 'Resolve C-Arm / Fluoroscopy Overlap'
                   : 'Submit Competency for Proctor Sign-Off'}
               </span>
             </button>

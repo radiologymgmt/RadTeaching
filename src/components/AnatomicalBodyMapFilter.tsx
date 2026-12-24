@@ -9,13 +9,21 @@ export const BODY_MAP_REGIONS = [
   { key: 'Abdomen', shortLabel: 'Abdomen', cx: 90, cy: 108, r: 12 },
   { key: 'Upper Extremity', shortLabel: 'Upper Extremity', cx: 42, cy: 104, r: 12 },
   { key: 'Lower Extremity', shortLabel: 'Lower Extremity', cx: 74, cy: 205, r: 14 },
-  { key: 'Mobile / Fluoro', shortLabel: 'Mobile / Fluoro', cx: 144, cy: 52, r: 13 },
+  { key: 'Mobile Radiographic Studies', shortLabel: 'Mobile Rad', cx: 144, cy: 84, r: 12 },
+  { key: 'Fluoroscopy Studies', shortLabel: 'Fluoroscopy (Elec)', cx: 144, cy: 40, r: 12 },
+  { key: 'Mobile C-Arm Studies', shortLabel: 'Mobile C-Arm (Mand)', cx: 144, cy: 132, r: 12 },
+  { key: 'Pediatric Patient', shortLabel: 'Pediatric (≤6)', cx: 36, cy: 40, r: 11 },
+  { key: 'Geriatric Patient', shortLabel: 'Geriatric (≥65)', cx: 36, cy: 205, r: 11 },
 ] as const;
 
 export function examMatchesRegionFilter(examRegion: string, filterRegion: string): boolean {
   if (filterRegion === 'ALL') return true;
   if (filterRegion === 'Mobile / Fluoro') {
-    return examRegion === 'Mobile & Surgical' || examRegion === 'Fluoroscopy Studies';
+    return (
+      examRegion === 'Mobile Radiographic Studies' ||
+      examRegion === 'Mobile C-Arm Studies' ||
+      examRegion === 'Fluoroscopy Studies'
+    );
   }
   return examRegion === filterRegion;
 }
@@ -25,6 +33,7 @@ interface AnatomicalBodyMapFilterProps {
   selectedRegion: string;
   onSelectRegion: (region: string) => void;
   labClearedRegions: Record<string, boolean>;
+  exams?: { region: string }[];
 }
 
 export const AnatomicalBodyMapFilter: React.FC<AnatomicalBodyMapFilterProps> = ({
@@ -32,16 +41,18 @@ export const AnatomicalBodyMapFilter: React.FC<AnatomicalBodyMapFilterProps> = (
   selectedRegion,
   onSelectRegion,
   labClearedRegions,
+  exams = RADIOLOGY_EXAMS,
 }) => {
   const isMobile = variant === 'mobile';
 
   const getRegionCount = (regionKey: string) =>
-    RADIOLOGY_EXAMS.filter((ex) => examMatchesRegionFilter(ex.region, regionKey)).length;
+    exams.filter((ex) => examMatchesRegionFilter(ex.region, regionKey)).length;
 
   const isRegionPending = (regionKey: string) => {
     if (regionKey === 'Mobile / Fluoro') {
       return (
-        labClearedRegions['Mobile & Surgical'] === false ||
+        labClearedRegions['Mobile Radiographic Studies'] === false ||
+        labClearedRegions['Mobile C-Arm Studies'] === false ||
         labClearedRegions['Fluoroscopy Studies'] === false
       );
     }
@@ -80,7 +91,7 @@ export const AnatomicalBodyMapFilter: React.FC<AnatomicalBodyMapFilterProps> = (
             className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-cyan-500/35 bg-white dark:bg-slate-900/80 text-slate-700 dark:text-cyan-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
-            All ({RADIOLOGY_EXAMS.length})
+            All ({exams.length})
           </button>
         )}
       </div>
@@ -224,7 +235,7 @@ export const AnatomicalBodyMapFilter: React.FC<AnatomicalBodyMapFilterProps> = (
                   selectedRegion === 'ALL' ? 'text-cyan-100' : 'text-slate-400 dark:text-slate-400'
                 }`}
               >
-                {RADIOLOGY_EXAMS.length}
+                {exams.length}
               </span>
             </button>
 

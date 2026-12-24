@@ -1,4 +1,9 @@
 import {
+  ARRT_ANATOMICAL_REGIONS,
+  ARRT_IMAGING_PROCEDURES,
+  INITIAL_ARRT_LAB_CLEARED_REGIONS,
+} from './arrtStandards';
+import {
   AuditEvent,
   CertRecord,
   ClinicalAppRule,
@@ -128,15 +133,7 @@ export const DEFAULT_LIKERT_SCORES: LikertRubricScores = {
 };
 
 export const INITIAL_LAB_CLEARED_REGIONS: Record<string, boolean> = {
-  'Chest & Thorax': true,
-  'Upper Extremity': true,
-  'Lower Extremity': true,
-  Head: false,
-  'Spine & Pelvis': true,
-  Abdomen: true,
-  'Fluoroscopy Studies': false,
-  'Mobile & Surgical': true,
-  'Pediatric & Geriatric': true,
+  ...INITIAL_ARRT_LAB_CLEARED_REGIONS,
 };
 
 export const REPEAT_REASON_CATEGORIES: RepeatReasonCategory[] = [
@@ -221,76 +218,9 @@ export const PATIENT_CARE_CERTS: PatientCareCert[] = [
   { id: 'GPC-08', name: 'Care of Patient Medical Equipment (O2/IV)', category: 'General Patient Care', type: 'Mandatory', simEligible: true },
 ];
 
-export const RADIOLOGY_EXAMS: RadiologyExam[] = [
-  // Chest & Thorax
-  { id: 'IMG-01', name: 'Chest Routine (PA & Lateral)', region: 'Chest & Thorax', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-02', name: 'Chest AP (Wheelchair or Stretcher)', region: 'Chest & Thorax', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-03', name: 'Ribs (Unilateral/Bilateral)', region: 'Chest & Thorax', type: 'Mandatory', simEligible: true },
-  { id: 'IMG-04', name: 'Sternum', region: 'Chest & Thorax', type: 'Elective', simEligible: true },
+export const RADIOLOGY_EXAMS: RadiologyExam[] = ARRT_IMAGING_PROCEDURES;
 
-  // Upper Extremity
-  { id: 'IMG-05', name: 'Hand', region: 'Upper Extremity', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-06', name: 'Wrist', region: 'Upper Extremity', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-07', name: 'Elbow', region: 'Upper Extremity', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-08', name: 'Shoulder', region: 'Upper Extremity', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-09', name: 'Trauma: Shoulder or Humerus (Scapular Y/Axial)', region: 'Upper Extremity', type: 'Mandatory', simEligible: true },
-
-  // Lower Extremity
-  { id: 'IMG-10', name: 'Foot', region: 'Lower Extremity', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-11', name: 'Ankle', region: 'Lower Extremity', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-12', name: 'Knee', region: 'Lower Extremity', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-13', name: 'Femur', region: 'Lower Extremity', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-14', name: 'Patella', region: 'Lower Extremity', type: 'Elective', simEligible: true },
-
-  // Head
-  { id: 'IMG-15', name: 'Skull', region: 'Head', type: 'Elective', simEligible: true },
-  { id: 'IMG-16', name: 'Facial Bones', region: 'Head', type: 'Elective', simEligible: true },
-  { id: 'IMG-17', name: 'Orbits', region: 'Head', type: 'Elective', simEligible: true },
-  { id: 'IMG-18', name: 'Paranasal Sinuses', region: 'Head', type: 'Elective', simEligible: true },
-
-  // Spine & Pelvis
-  { id: 'IMG-19', name: 'Cervical Spine', region: 'Spine & Pelvis', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-20', name: 'Thoracic Spine', region: 'Spine & Pelvis', type: 'Mandatory', simEligible: true },
-  { id: 'IMG-21', name: 'Lumbar Spine', region: 'Spine & Pelvis', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-22', name: 'Cross-Table Lateral Spine (Recumbent)', region: 'Spine & Pelvis', type: 'Mandatory', simEligible: true },
-  { id: 'IMG-23', name: 'Pelvis', region: 'Spine & Pelvis', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-24', name: 'Hip', region: 'Spine & Pelvis', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-25', name: 'Cross-Table Lateral Hip (Recumbent)', region: 'Spine & Pelvis', type: 'Mandatory', simEligible: true },
-
-  // Abdomen
-  { id: 'IMG-26', name: 'Abdomen Supine (KUB)', region: 'Abdomen', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-27', name: 'Abdomen Upright', region: 'Abdomen', type: 'Mandatory', simEligible: true },
-  { id: 'IMG-28', name: 'NG/OG Enteric Tube Placement', region: 'Abdomen', type: 'Elective', simEligible: true },
-
-  // Fluoroscopy Studies
-  { id: 'IMG-29', name: 'Upper GI Series (Single or Double Contrast)', region: 'Fluoroscopy Studies', type: 'Elective', simEligible: false },
-  { id: 'IMG-30', name: 'Esophagus (Non-Swallowing Dysfunction)', region: 'Fluoroscopy Studies', type: 'Elective', simEligible: false },
-  { id: 'IMG-31', name: 'Arthrography / Joint Injection', region: 'Fluoroscopy Studies', type: 'Elective', simEligible: false },
-  { id: 'IMG-32', name: 'Myelography / Lumbar Puncture', region: 'Fluoroscopy Studies', type: 'Elective', simEligible: false },
-
-  // Mobile, Surgical & Specialty
-  { id: 'IMG-33', name: 'C-Arm Procedure (>1 Projection)', region: 'Mobile & Surgical', type: 'Mandatory', simEligible: true },
-  { id: 'IMG-34', name: 'Surgical C-Arm Procedure (Sterile Field)', region: 'Mobile & Surgical', type: 'Mandatory', simEligible: true },
-  { id: 'IMG-35', name: 'Mobile Chest', region: 'Mobile & Surgical', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-36', name: 'Mobile Abdomen', region: 'Mobile & Surgical', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-37', name: 'Mobile Upper or Lower Extremity', region: 'Mobile & Surgical', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-38', name: 'Pediatric Chest Routine (Age <= 6)', region: 'Pediatric & Geriatric', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-39', name: 'Geriatric Chest Routine (Age >= 65 Impaired)', region: 'Pediatric & Geriatric', type: 'Mandatory', simEligible: false },
-  { id: 'IMG-40', name: 'Geriatric Hip or Spine (Age >= 65 Impaired)', region: 'Pediatric & Geriatric', type: 'Mandatory', simEligible: false },
-];
-
-export const ANATOMICAL_REGIONS = [
-  'ALL',
-  'Chest & Thorax',
-  'Upper Extremity',
-  'Lower Extremity',
-  'Head',
-  'Spine & Pelvis',
-  'Abdomen',
-  'Fluoroscopy Studies',
-  'Mobile & Surgical',
-  'Pediatric & Geriatric',
-];
+export const ANATOMICAL_REGIONS: string[] = [...ARRT_ANATOMICAL_REGIONS];
 
 // Role view templates (paired with the 1 kept student and 1 kept proctor)
 export const DEMO_USERS: Record<RoleKey, DemoUser> = {
@@ -338,6 +268,8 @@ export const PROCTORS_DIRECTORY: ProctorProfile[] = [
   {
     id: 'PRC-109',
     name: 'Marcus Vance, BSRS, R.T.(R)(CT)',
+    firstName: 'Marcus',
+    lastName: 'Vance',
     shortName: 'Marcus V.',
     email: 'm.vance@radmanagement.com',
     role: 'SITE_PROCTOR',
@@ -357,6 +289,8 @@ export const STUDENTS_DIRECTORY: StudentProfile[] = [
   {
     id: 'STU-2027-04',
     name: 'Maya Lin, RT(S)',
+    firstName: 'Maya',
+    lastName: 'Lin',
     shortName: 'Maya L.',
     email: 'maya.lin@radteaching.edu',
     phone: '(917) 555-0142',
@@ -364,6 +298,7 @@ export const STUDENTS_DIRECTORY: StudentProfile[] = [
     role: 'STUDENT',
     title: 'Senior Radiography Student',
     cohort: 'Class of 2027 - Cohort A',
+    arrtStandardVersion: '2027',
     assignedProctorId: 'PRC-109',
     assignedSiteId: 'SITE-NYU',
     assignedSite: 'NYU Langone Clinical Center',

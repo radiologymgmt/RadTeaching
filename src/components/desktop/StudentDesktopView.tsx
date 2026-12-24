@@ -21,8 +21,13 @@ import {
   ShieldCheck,
   Star,
 } from 'lucide-react';
-import { PATIENT_CARE_CERTS, RADIOLOGY_EXAMS } from '../../data/clinicalData';
 import {
+  ARRT_STANDARD_TARGETS,
+  getExamsForStandard,
+} from '../../data/arrtStandards';
+import { PATIENT_CARE_CERTS } from '../../data/clinicalData';
+import {
+  ArrtStandardVersion,
   CertRecord,
   ClinicalHourBankSummary,
   ClinicalIncidentReport,
@@ -42,6 +47,7 @@ import {
   PartnerJobPosting,
   PracticeCaseEntry,
   PracticeCaseRole,
+  PracticeGateOverride,
   ProctorInAppNotification,
   ProctorProfile,
   QuizAttempt,
@@ -52,6 +58,7 @@ import {
   ShiftAttendanceRecord,
   SiteRotationAssignment,
   StudentAssessment,
+  StudentCredentialRecord,
   StudentFormState,
   StudentSelfEvaluation,
   StudentSiteWishlist,
@@ -143,6 +150,7 @@ interface StudentDesktopViewProps {
   onSubmitCert: (e: React.FormEvent) => void;
   onResubmitRejected: (logId: string) => void;
   onAddPracticeCase: (payload: {
+    procedureId?: string;
     examPerformed: string;
     region: string;
     siteName: string;
@@ -150,6 +158,13 @@ interface StudentDesktopViewProps {
     studentRole: PracticeCaseRole;
     learningTakeaways: string;
   }) => void;
+  studentStandardVersion?: ArrtStandardVersion;
+  practiceGateOverrides?: PracticeGateOverride[];
+  uploadedCredentials?: StudentCredentialRecord[];
+  aiPreScreeningEnabled?: boolean;
+  onCredentialUploaded?: (record: StudentCredentialRecord) => void;
+  onCredentialDeleted?: (credId: string) => void;
+  onNotify?: (msg: string, type?: 'success' | 'error') => void;
   onAddDosimetryReading: (payload: {
     quarter: string;
     badgeSerial: string;
@@ -264,6 +279,13 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
   onSubmitCert,
   onResubmitRejected,
   onAddPracticeCase,
+  studentStandardVersion = '2027',
+  practiceGateOverrides = [],
+  uploadedCredentials = [],
+  aiPreScreeningEnabled = true,
+  onCredentialUploaded,
+  onCredentialDeleted,
+  onNotify,
   onAddDosimetryReading,
   onAddOnboardingCredential,
   didacticCourses = [],
@@ -305,16 +327,22 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
     [clinicalSites]
   );
 
+  const activeStandardTargets = ARRT_STANDARD_TARGETS[studentStandardVersion];
+  const standardCatalog = useMemo(
+    () => getExamsForStandard(studentStandardVersion),
+    [studentStandardVersion]
+  );
+
   const verifiedLogs = useMemo(() => logs.filter((l) => l.status === 'Verified'), [logs]);
   const pendingLogs = useMemo(() => logs.filter((l) => l.status === 'Pending Proctor'), [logs]);
   const neededMandatoryExams = useMemo(() => {
     const performedIds = new Set(
       logs.filter((l) => l.status !== 'Rejected').map((l) => l.procedureId)
     );
-    return RADIOLOGY_EXAMS.filter(
+    return standardCatalog.filter(
       (ex) => ex.type === 'Mandatory' && !performedIds.has(ex.id)
     );
-  }, [logs]);
+  }, [logs, standardCatalog]);
 
   const filteredProgressLogs = useMemo(() => {
     if (progressFilter === 'verified') return verifiedLogs;
@@ -662,6 +690,11 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
             studentStats={studentStats}
             activeShift={activeShift}
             defaultScheduledSiteId={defaultScheduledSiteId}
+            activeStudentId={currentUser.id}
+            standardVersion={studentStandardVersion}
+            practiceCases={practiceCases}
+            practiceGateOverrides={practiceGateOverrides}
+            studentLogs={logs}
             onSubmitExam={onSubmitExam}
             onAddPracticeCase={onAddPracticeCase}
           />
@@ -758,7 +791,10 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
                 {neededMandatoryExams.length === 0 ? (
                   <div className="p-6 text-center rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/30 text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center justify-center gap-2">
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>All 37 ARRT Mandatory Radiology Competencies have been performed!</span>
+                    <span>
+                      All {activeStandardTargets.mandatoryTarget} ARRT {studentStandardVersion}{' '}
+                      Mandatory Radiology Competencies have been performed!
+                    </span>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -977,7 +1013,15 @@ export const StudentDesktopView: React.FC<StudentDesktopViewProps> = ({
               <StudentOnboardingWalletPanel
                 variant="desktop"
                 credentials={onboardingCredentials}
+                uploadedCredentials={uploadedCredentials}
+                studentId={currentUser.id}
+                studentName={currentUser.name}
+                studentCohort={currentUser.cohort || 'Class of 2027 - Cohort A'}
+                aiPreScreeningEnabled={aiPreScreeningEnabled}
                 onAddCredential={onAddOnboardingCredential}
+                onCredentialUploaded={onCredentialUploaded}
+                onCredentialDeleted={onCredentialDeleted}
+                onNotify={onNotify}
               />
             </div>
           )}

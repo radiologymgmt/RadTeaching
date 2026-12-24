@@ -21,8 +21,10 @@ import {
   ShieldCheck,
   Star,
 } from 'lucide-react';
-import { PATIENT_CARE_CERTS, RADIOLOGY_EXAMS } from '../../data/clinicalData';
+import { getExamsForStandard } from '../../data/arrtStandards';
+import { PATIENT_CARE_CERTS } from '../../data/clinicalData';
 import {
+  ArrtStandardVersion,
   CertRecord,
   ClinicalHourBankSummary,
   ClinicalIncidentReport,
@@ -42,6 +44,7 @@ import {
   PartnerJobPosting,
   PracticeCaseEntry,
   PracticeCaseRole,
+  PracticeGateOverride,
   ProctorInAppNotification,
   ProctorProfile,
   QuizAttempt,
@@ -52,6 +55,7 @@ import {
   ShiftAttendanceRecord,
   SiteRotationAssignment,
   StudentAssessment,
+  StudentCredentialRecord,
   StudentFormState,
   StudentSelfEvaluation,
   StudentSiteWishlist,
@@ -144,6 +148,7 @@ interface StudentMobileViewProps {
   onSubmitCert: (e: React.FormEvent) => void;
   onResubmitRejected: (logId: string) => void;
   onAddPracticeCase: (payload: {
+    procedureId?: string;
     examPerformed: string;
     region: string;
     siteName: string;
@@ -151,6 +156,13 @@ interface StudentMobileViewProps {
     studentRole: PracticeCaseRole;
     learningTakeaways: string;
   }) => void;
+  studentStandardVersion?: ArrtStandardVersion;
+  practiceGateOverrides?: PracticeGateOverride[];
+  uploadedCredentials?: StudentCredentialRecord[];
+  aiPreScreeningEnabled?: boolean;
+  onCredentialUploaded?: (record: StudentCredentialRecord) => void;
+  onCredentialDeleted?: (credId: string) => void;
+  onNotify?: (msg: string, type?: 'success' | 'error') => void;
   onAddDosimetryReading: (payload: {
     quarter: string;
     badgeSerial: string;
@@ -265,6 +277,13 @@ export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
   onSubmitCert,
   onResubmitRejected,
   onAddPracticeCase,
+  studentStandardVersion = '2027',
+  practiceGateOverrides = [],
+  uploadedCredentials = [],
+  aiPreScreeningEnabled = true,
+  onCredentialUploaded,
+  onCredentialDeleted,
+  onNotify,
   onAddDosimetryReading,
   onAddOnboardingCredential,
   didacticCourses = [],
@@ -308,14 +327,18 @@ export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
 
   const verifiedLogs = useMemo(() => logs.filter((l) => l.status === 'Verified'), [logs]);
   const pendingLogs = useMemo(() => logs.filter((l) => l.status === 'Pending Proctor'), [logs]);
+  const standardCatalog = useMemo(
+    () => getExamsForStandard(studentStandardVersion),
+    [studentStandardVersion]
+  );
   const neededMandatoryExams = useMemo(() => {
     const performedIds = new Set(
       logs.filter((l) => l.status !== 'Rejected').map((l) => l.procedureId)
     );
-    return RADIOLOGY_EXAMS.filter(
+    return standardCatalog.filter(
       (ex) => ex.type === 'Mandatory' && !performedIds.has(ex.id)
     );
-  }, [logs]);
+  }, [logs, standardCatalog]);
 
   const filteredProgressLogs = useMemo(() => {
     if (progressFilter === 'verified') return verifiedLogs;
@@ -542,6 +565,11 @@ export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
               studentStats={studentStats}
               activeShift={activeShift}
               defaultScheduledSiteId={defaultScheduledSiteId}
+              activeStudentId={currentUser.id}
+              standardVersion={studentStandardVersion}
+              practiceCases={practiceCases}
+              practiceGateOverrides={practiceGateOverrides}
+              studentLogs={logs}
               onSubmitExam={onSubmitExam}
               onAddPracticeCase={onAddPracticeCase}
             />
@@ -780,7 +808,15 @@ export const StudentMobileView: React.FC<StudentMobileViewProps> = ({
                 <StudentOnboardingWalletPanel
                   variant="mobile"
                   credentials={onboardingCredentials}
+                  uploadedCredentials={uploadedCredentials}
+                  studentId={currentUser.id}
+                  studentName={currentUser.name}
+                  studentCohort={currentUser.cohort || 'Class of 2027 - Cohort A'}
+                  aiPreScreeningEnabled={aiPreScreeningEnabled}
                   onAddCredential={onAddOnboardingCredential}
+                  onCredentialUploaded={onCredentialUploaded}
+                  onCredentialDeleted={onCredentialDeleted}
+                  onNotify={onNotify}
                 />
               </div>
             )}

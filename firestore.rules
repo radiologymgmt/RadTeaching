@@ -100,6 +100,34 @@ service cloud.firestore {
         || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function isSignedInWithAccess() {
+      return isProvisionedMember();
+    }
+
+    function hasProvisionedClinicalRole(expectedRole) {
+      return hasActiveProvisionedRecord()
+        && ('clinicalRole' in get(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower())).data)
+        && get(/databases/$(database)/documents/provisionedUsers/$(request.auth.token.email.lower())).data.clinicalRole == expectedRole;
+    }
+
+    function canWriteClinicalRole(data) {
+      return !('clinicalRole' in data)
+        || hasProvisionedClinicalRole(data.clinicalRole)
+        || !(data.clinicalRole in ['ADMIN', 'CLINICAL_INSTRUCTOR']);
+    }
+
+    function isFaculty() {
+      return isAdmin()
+        || hasProvisionedClinicalRole('CLINICAL_INSTRUCTOR')
+        || (
+          isVerified()
+          && !hasProvisionedRecordDoc()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && ('clinicalRole' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.clinicalRole == 'CLINICAL_INSTRUCTOR'
+        );
+    }
+
     function isProctorOrAdmin() {
       return isAdmin()
         || (hasActiveProvisionedRecord() && provisionedRole() in ['Proctor', 'Admin'])
@@ -504,6 +532,104 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isNullableBool(val) {
+      return val == null || val is bool;
+    }
+
+    function isValidReviewFlags(flags) {
+      return flags is list
+        && flags.size() <= 12
+        && (flags.size() < 1 || isStringBetween(flags[0], 0, 500))
+        && (flags.size() < 2 || isStringBetween(flags[1], 0, 500))
+        && (flags.size() < 3 || isStringBetween(flags[2], 0, 500))
+        && (flags.size() < 4 || isStringBetween(flags[3], 0, 500))
+        && (flags.size() < 5 || isStringBetween(flags[4], 0, 500))
+        && (flags.size() < 6 || isStringBetween(flags[5], 0, 500))
+        && (flags.size() < 7 || isStringBetween(flags[6], 0, 500))
+        && (flags.size() < 8 || isStringBetween(flags[7], 0, 500))
+        && (flags.size() < 9 || isStringBetween(flags[8], 0, 500))
+        && (flags.size() < 10 || isStringBetween(flags[9], 0, 500))
+        && (flags.size() < 11 || isStringBetween(flags[10], 0, 500))
+        && (flags.size() < 12 || isStringBetween(flags[11], 0, 500));
+    }
+
+    function isValidStudentCredentialAiReview(review) {
+      return review == null || (
+        review is map
+        && review.keys().hasAll([
+          'reviewedAt', 'model', 'documentTypeDetected', 'confidence', 'summary', 'reviewFlags'
+        ])
+        && review.keys().hasOnly([
+          'reviewedAt', 'model', 'documentTypeDetected', 'holderNameDetected',
+          'matchesStudentName', 'issuingOrganization', 'isAccreditedAuthority',
+          'completionDate', 'expirationDate', 'isCurrentlyExpired',
+          'signatureOrApprovalPresent', 'signatureEvidence', 'confidence',
+          'summary', 'reviewFlags'
+        ])
+        && isStringBetween(review.reviewedAt, 8, 64)
+        && isStringBetween(review.model, 1, 120)
+        && isStringBetween(review.documentTypeDetected, 1, 300)
+        && (!('holderNameDetected' in review) || isNullableString(review.holderNameDetected, 200))
+        && (!('matchesStudentName' in review) || isNullableBool(review.matchesStudentName))
+        && (!('issuingOrganization' in review) || isNullableString(review.issuingOrganization, 300))
+        && (!('isAccreditedAuthority' in review) || isNullableBool(review.isAccreditedAuthority))
+        && (!('completionDate' in review) || isNullableString(review.completionDate, 64))
+        && (!('expirationDate' in review) || isNullableString(review.expirationDate, 64))
+        && (!('isCurrentlyExpired' in review) || isNullableBool(review.isCurrentlyExpired))
+        && (!('signatureOrApprovalPresent' in review) || isNullableBool(review.signatureOrApprovalPresent))
+        && (!('signatureEvidence' in review) || isNullableString(review.signatureEvidence, 1000))
+        && review.confidence in ['high', 'medium', 'low']
+        && isStringBetween(review.summary, 0, 3000)
+        && isValidReviewFlags(review.reviewFlags)
+      );
+    }
+
+    function isValidStudentCredential(data, credId) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'studentUid', 'studentName', 'category', 'title',
+          'providerOrSite', 'completedDate', 'expirationDate', 'fileName',
+          'mimeType', 'fileSizeBytes', 'storagePath', 'status', 'uploadedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'studentUid', 'studentName', 'cohort', 'category',
+          'title', 'providerOrSite', 'completedDate', 'expirationDate',
+          'credentialRef', 'fileName', 'mimeType', 'fileSizeBytes',
+          'storagePath', 'status', 'uploadedAt', 'aiReview',
+          'facultyReviewedBy', 'facultyReviewedByRole', 'facultyReviewedAt',
+          'facultyNotes'
+        ])
+        && data.id == credId
+        && isValidId(data.id)
+        && data.id.size() <= 80
+        && isStringBetween(data.studentId, 1, 64)
+        && isValidId(data.studentUid)
+        && isStringBetween(data.studentName, 1, 120)
+        && isOptionalString(data, 'cohort', 80)
+        && isStringBetween(data.category, 1, 80)
+        && isStringBetween(data.title, 1, 180)
+        && isStringBetween(data.providerOrSite, 1, 180)
+        && isStringBetween(data.completedDate, 0, 32)
+        && isStringBetween(data.expirationDate, 0, 32)
+        && isOptionalString(data, 'credentialRef', 80)
+        && isStringBetween(data.fileName, 1, 240)
+        && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+        && data.fileSizeBytes is int && data.fileSizeBytes > 0 && data.fileSizeBytes <= 26214400
+        && isStringBetween(data.storagePath, 1, 360)
+        && data.storagePath.matches('^clinical-vault/[a-zA-Z0-9_\\-]+/' + credId + '/[^/]+$')
+        && !data.storagePath.matches('.*\\.\\..*')
+        && data.status in ['UPLOADED', 'AI_REVIEWED', 'NEEDS_REVISION', 'APPROVED']
+        && isStringBetween(data.uploadedAt, 8, 64)
+        && (!('aiReview' in data) || isValidStudentCredentialAiReview(data.aiReview))
+        && isOptionalString(data, 'facultyReviewedBy', 120)
+        && (!('facultyReviewedByRole' in data) || data.facultyReviewedByRole in ['ADMIN', 'CLINICAL_INSTRUCTOR'])
+        && isOptionalString(data, 'facultyReviewedAt', 64)
+        && isOptionalString(data, 'facultyNotes', 1000);
+    }
+
     // =========================================================================
     // COLLECTION 1: /users/{userId} & ISOLATED PII /users/{userId}/private/{docId}
     // =========================================================================
@@ -521,7 +647,8 @@ service cloud.firestore {
           (
             isOwner(userId) &&
             hasActiveProvisionedRecord() &&
-            incoming().role == provisionedRole()
+            incoming().role == provisionedRole() &&
+            canWriteClinicalRole(incoming())
           )
         );
 
@@ -537,6 +664,7 @@ service cloud.firestore {
             isOwner(userId) &&
             hasActiveProvisionedRecord() &&
             incoming().role == provisionedRole() &&
+            canWriteClinicalRole(incoming()) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'role', 'clinicalRole', 'portalRecordId',
               'photoURL', 'cohort', 'assignedSiteCode', 'updatedAt'
@@ -1151,6 +1279,111 @@ service cloud.firestore {
 
         allow delete: if isAdmin() && isValidId(orgId) && isValidId(moduleKey);
       }
+    }
+
+    // =========================================================================
+    // COLLECTION 13: /studentCredentials/{credId} (COMPLIANCE CREDENTIALS VAULT)
+    // Assumed Data Model:
+    //   - id: string (required, immutable, valid ID == credId, <= 80 chars)
+    //   - studentId: string (required, immutable, 1..64 chars)
+    //   - studentUid: string (required, immutable, valid Firebase Auth UID)
+    //   - studentName: string (required, 1..120 chars)
+    //   - cohort: string (optional, <= 80 chars)
+    //   - category: string (required, 1..80 chars)
+    //   - title: string (required, 1..180 chars)
+    //   - providerOrSite: string (required, 1..180 chars)
+    //   - completedDate: string (required, 0..32 chars)
+    //   - expirationDate: string (required, 0..32 chars)
+    //   - credentialRef: string (optional, <= 80 chars)
+    //   - fileName: string (required, immutable, 1..240 chars)
+    //   - mimeType: string (required, immutable, enum: application/pdf | image/jpeg | image/png | image/webp)
+    //   - fileSizeBytes: int (required, immutable, 1..26214400 bytes / 25 MB max)
+    //   - storagePath: string (required, immutable, scoped under clinical-vault/<uid>/<credId>/<file>, <= 360 chars)
+    //   - status: string (required, enum: UPLOADED | AI_REVIEWED | NEEDS_REVISION | APPROVED)
+    //   - uploadedAt: string (required, immutable, ISO timestamp 8..64 chars)
+    //   - aiReview: map | null (optional, server-generated multimodal AI review; non-faculty must omit or set null on create)
+    //   - facultyReviewedBy: string (optional, <= 120 chars, faculty-only)
+    //   - facultyReviewedByRole: string (optional, enum: ADMIN | CLINICAL_INSTRUCTOR, faculty-only)
+    //   - facultyReviewedAt: string (optional, <= 64 chars, faculty-only)
+    //   - facultyNotes: string (optional, <= 1000 chars, faculty-only)
+    // =========================================================================
+    match /studentCredentials/{credId} {
+      allow get: if isValidId(credId) && (
+        isFaculty() ||
+        (isSignedInWithAccess() && resource != null && existing().studentUid == request.auth.uid)
+      );
+
+      allow list: if isFaculty() || (
+        isSignedInWithAccess() && resource.data.studentUid == request.auth.uid
+      );
+
+      allow create: if isValidId(credId)
+        && isValidStudentCredential(incoming(), credId)
+        && (
+          (
+            isFaculty() &&
+            (
+              !('facultyReviewedByRole' in incoming()) ||
+              isAdmin() ||
+              incoming().facultyReviewedByRole == 'CLINICAL_INSTRUCTOR'
+            )
+          ) ||
+          (
+            isSignedInWithAccess() &&
+            incoming().studentUid == request.auth.uid &&
+            incoming().status == 'UPLOADED' &&
+            incoming().storagePath.matches('^clinical-vault/' + request.auth.uid + '/' + credId + '/[^/]+$') &&
+            (!('aiReview' in incoming()) || incoming().aiReview == null) &&
+            !incoming().keys().hasAny([
+              'facultyReviewedBy', 'facultyReviewedByRole', 'facultyReviewedAt', 'facultyNotes'
+            ])
+          )
+        );
+
+      allow update: if isValidId(credId)
+        && isValidStudentCredential(incoming(), credId)
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().studentUid == existing().studentUid
+        && incoming().storagePath == existing().storagePath
+        && incoming().fileName == existing().fileName
+        && incoming().mimeType == existing().mimeType
+        && incoming().fileSizeBytes == existing().fileSizeBytes
+        && incoming().uploadedAt == existing().uploadedAt
+        && (
+          // Tier 1: Faculty (Program Admin or Clinical Instructor) review & status decision
+          (
+            isFaculty() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'completedDate', 'expirationDate',
+              'facultyReviewedBy', 'facultyReviewedByRole', 'facultyReviewedAt', 'facultyNotes'
+            ]) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['facultyReviewedByRole']) ||
+              isAdmin() ||
+              incoming().facultyReviewedByRole == 'CLINICAL_INSTRUCTOR'
+            )
+          ) ||
+          // Tier 2: Student owner non-authoritative metadata edits (HARD BLOCK once APPROVED)
+          (
+            !isFaculty() &&
+            isSignedInWithAccess() &&
+            existing().studentUid == request.auth.uid &&
+            existing().status != 'APPROVED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'providerOrSite', 'completedDate', 'expirationDate', 'credentialRef'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(credId) && (
+        isAdmin() ||
+        (
+          isSignedInWithAccess() &&
+          existing().studentUid == request.auth.uid &&
+          existing().status != 'APPROVED'
+        )
+      );
     }
   }
 }

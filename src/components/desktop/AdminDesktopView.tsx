@@ -56,6 +56,8 @@ import {
   MakeUpShiftRequest,
   OnboardingCredential,
   PartnerJobPosting,
+  PracticeCaseEntry,
+  PracticeGateOverride,
   ProctorInAppNotification,
   ProctorProfile,
   ProgramHoliday,
@@ -73,6 +75,7 @@ import {
   SiteSlotRequestLink,
   SiteSlotResponse,
   StudentAssessment,
+  StudentCredentialRecord,
   StudentProfile,
   StudentSelfEvaluation,
   StudentSiteWishlist,
@@ -110,6 +113,7 @@ import {
   UserCreationCategory,
 } from '../AdminUserCreationPanel';
 import { AdminLabReadinessCard } from '../AdminLabReadinessCard';
+import { FacultyCredentialReviewPanel } from '../FacultyCredentialReviewPanel';
 import { AdminPdfReportsPanel } from '../AdminPdfReportsPanel';
 import { AdminRemediationDosimetryPanel } from '../AdminRemediationDosimetryPanel';
 import {
@@ -159,7 +163,21 @@ interface AdminDesktopViewProps {
   attendanceRecords: ShiftAttendanceRecord[];
   makeUpRequests: MakeUpShiftRequest[];
   labClearedRegions: Record<string, boolean>;
+  cohortLabOverrides?: Record<string, Record<string, boolean>>;
   studentLabOverrides: Record<string, Record<string, boolean>>;
+  practiceCases?: PracticeCaseEntry[];
+  practiceGateOverrides?: PracticeGateOverride[];
+  onResetCohortLabOverrides?: (cohortName: string) => void;
+  onCreatePracticeOverride?: (payload: {
+    studentId: string;
+    procedureId: string;
+    reason: string;
+  }) => void;
+  studentCredentials?: StudentCredentialRecord[];
+  aiPreScreeningEnabled?: boolean;
+  onToggleAiPreScreening?: (next: boolean) => void;
+  onCredentialUpdated?: (updated: StudentCredentialRecord) => void;
+  onNotify?: (msg: string, type?: 'success' | 'error') => void;
   dosimetryReadings: DosimetryReading[];
   remediationPlans: RemediationPlan[];
   onboardingCredentials: OnboardingCredential[];
@@ -387,7 +405,7 @@ interface AdminDesktopViewProps {
     shift: string;
     assignedStudentIds?: string[];
   }) => void;
-  onToggleLabRegion: (region: string, studentId?: string) => void;
+  onToggleLabRegion: (region: string, studentId?: string, cohortName?: string) => void;
   onResetStudentLabOverrides: (studentId: string) => void;
   onReviewMakeUpShift: (requestId: string, decision: 'Approved' | 'Declined') => void;
   slotRequests?: SiteSlotRequestLink[];
@@ -420,7 +438,7 @@ interface AdminDesktopViewProps {
   ) => void;
   studentSelfEvaluations?: StudentSelfEvaluation[];
   didacticCourses?: DidacticCourseMapping[];
-  onToggleDidacticCourse?: (courseId: string, studentId?: string) => void;
+  onToggleDidacticCourse?: (courseId: string, studentId?: string, cohortName?: string) => void;
   customForms?: CustomClinicalForm[];
   customFormSubmissions?: CustomFormSubmission[];
   onCreateCustomForm?: (payload: {
@@ -477,7 +495,8 @@ const SUBTABS_BY_MAIN: Record<
     { id: 'evaluations', label: 'Evaluations & Eval Alerts', icon: CalendarClock },
     { id: 'surveys', label: 'Site Surveys', icon: Star },
     { id: 'remediation', label: 'Remediation & ALARA', icon: Radiation },
-    { id: 'lab-gate', label: 'Lab Readiness Gate', icon: ShieldCheck },
+    { id: 'lab-gate', label: 'Faculty Anatomy Gate', icon: ShieldCheck },
+    { id: 'doc-approvals', label: 'Student Docs & AI Review', icon: ClipboardCheck },
     { id: 'incidents', label: 'Incident Reports', icon: ShieldAlert },
     { id: 'quiz-reports', label: 'Quiz Results & Reports', icon: BarChart3 },
   ],
@@ -522,7 +541,17 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
   attendanceRecords,
   makeUpRequests,
   labClearedRegions,
+  cohortLabOverrides = {},
   studentLabOverrides,
+  practiceCases = [],
+  practiceGateOverrides = [],
+  onResetCohortLabOverrides,
+  onCreatePracticeOverride,
+  studentCredentials = [],
+  aiPreScreeningEnabled = true,
+  onToggleAiPreScreening,
+  onCredentialUpdated,
+  onNotify,
   dosimetryReadings,
   remediationPlans,
   onboardingCredentials,
@@ -1276,11 +1305,27 @@ export const AdminDesktopView: React.FC<AdminDesktopViewProps> = ({
           variant="desktop"
           labClearedRegions={labClearedRegions}
           students={students}
+          cohortLabOverrides={cohortLabOverrides}
           studentLabOverrides={studentLabOverrides}
           didacticCourses={didacticCourses}
+          practiceCases={practiceCases}
+          practiceGateOverrides={practiceGateOverrides}
+          canIssuePracticeOverride={true}
           onToggleLabRegion={onToggleLabRegion}
           onToggleDidacticCourse={onToggleDidacticCourse}
+          onResetCohortLabOverrides={onResetCohortLabOverrides}
           onResetStudentLabOverrides={onResetStudentLabOverrides}
+          onCreatePracticeOverride={onCreatePracticeOverride}
+        />
+      )}
+
+      {mainTab === 'student-review' && currentSubTab === 'doc-approvals' && onCredentialUpdated && (
+        <FacultyCredentialReviewPanel
+          credentials={studentCredentials}
+          aiPreScreeningEnabled={aiPreScreeningEnabled}
+          onToggleAiPreScreening={onToggleAiPreScreening}
+          onCredentialUpdated={onCredentialUpdated}
+          onNotify={onNotify}
         />
       )}
 

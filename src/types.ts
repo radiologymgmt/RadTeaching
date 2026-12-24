@@ -23,14 +23,20 @@ export type FacilityTag =
   | 'Pediatric'
   | 'Didactic';
 
+export type ArrtStandardVersion = '2022' | '2027';
+
 export type DemoUser = {
   id: string;
   name: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
   shortName?: string;
   email: string;
   role: 'Student' | 'Proctor' | 'Admin';
   clinicalRole?: ClinicalRoleCode;
   cohort?: string;
+  arrtStandardVersion?: ArrtStandardVersion;
   assignedProctorId?: string;
   assignedSite?: string;
   assignedSiteCode?: string;
@@ -344,6 +350,9 @@ export type ProgramHoliday = {
 export type CoveringTechnologist = {
   id: string;
   name: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
   email?: string;
   phone?: string;
   credentials: string;
@@ -361,6 +370,9 @@ export type CoveringTechnologist = {
 export type AdminUserProfile = {
   id: string;
   name: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
   email: string;
   loginUsername?: string;
   authUid?: string;
@@ -376,6 +388,9 @@ export type AdminUserProfile = {
 export type ClinicalInstructorProfile = {
   id: string;
   name: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
   email: string;
   loginUsername?: string;
   authUid?: string;
@@ -403,6 +418,9 @@ export type StudentProfile = {
   id: string;
   isNumber?: string;
   name: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
   shortName?: string;
   email: string;
   loginUsername?: string;
@@ -415,6 +433,7 @@ export type StudentProfile = {
   role?: ClinicalRoleCode;
   title?: string;
   cohort: string;
+  arrtStandardVersion?: ArrtStandardVersion;
   assignedProctorId: string;
   assignedSiteId: string;
   assignedSite: string;
@@ -426,6 +445,9 @@ export type StudentProfile = {
 export type ProctorProfile = {
   id: string;
   name: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
   shortName?: string;
   email: string;
   loginUsername?: string;
@@ -453,12 +475,19 @@ export type PatientCareCert = {
   simEligible: boolean;
 };
 
+export type ExamCreditBucket = 'GENERAL' | 'FLUOROSCOPY' | 'MOBILE_C_ARM';
+
 export type RadiologyExam = {
   id: string;
   name: string;
   region: string;
   type: string;
+  type2022?: 'Mandatory' | 'Elective' | 'Removed';
+  type2027?: 'Mandatory' | 'Elective' | 'Removed';
   simEligible: boolean;
+  requiresDirectSupervisionAlways?: boolean;
+  creditBucket?: ExamCreditBucket;
+  standardNote?: string;
 };
 
 export type CertRecord = {
@@ -491,12 +520,90 @@ export type PracticeCaseEntry = {
   id: string;
   studentId: string;
   studentName: string;
+  procedureId?: string;
   examPerformed: string;
   region: string;
   siteName: string;
   date: string;
   studentRole: PracticeCaseRole;
   learningTakeaways: string;
+  verified?: boolean;
+  verificationStatus?: 'Pending Verification' | 'Verified';
+  verifiedBy?: string;
+  verifiedByRole?: string;
+  verifiedAt?: string;
+};
+
+export type PracticeGateOverride = {
+  id: string;
+  studentId: string;
+  studentName: string;
+  procedureId: string;
+  procedureName: string;
+  requiredCount: number;
+  verifiedCountAtOverride: number;
+  reason: string;
+  signedByName: string;
+  signedByRole: 'ADMIN' | 'CLINICAL_INSTRUCTOR';
+  signedById: string;
+  signedAt: string;
+};
+
+export type StudentCredentialCategory =
+  | 'BLS / ACLS Certification'
+  | 'Immunization Record'
+  | 'TB Screening'
+  | 'N95 Mask Fit Test'
+  | 'Background & Drug Screen'
+  | 'Clinical Site Safety';
+
+export type StudentCredentialStatus =
+  | 'UPLOADED'
+  | 'AI_REVIEWED'
+  | 'NEEDS_REVISION'
+  | 'APPROVED';
+
+export type StudentCredentialAiReview = {
+  reviewedAt: string;
+  model: string;
+  documentTypeDetected: string;
+  holderNameDetected: string | null;
+  matchesStudentName: boolean | null;
+  issuingOrganization: string | null;
+  isAccreditedAuthority: boolean | null;
+  completionDate: string | null;
+  expirationDate: string | null;
+  isCurrentlyExpired: boolean | null;
+  signatureOrApprovalPresent: boolean | null;
+  signatureEvidence: string | null;
+  confidence: 'high' | 'medium' | 'low';
+  summary: string;
+  reviewFlags: string[];
+};
+
+export type StudentCredentialRecord = {
+  id: string;
+  studentId: string;
+  studentUid: string;
+  studentName: string;
+  cohort?: string;
+  category: StudentCredentialCategory;
+  title: string;
+  providerOrSite: string;
+  completedDate: string;
+  expirationDate: string;
+  credentialRef?: string;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  storagePath: string;
+  status: StudentCredentialStatus;
+  uploadedAt: string;
+  aiReview?: StudentCredentialAiReview | null;
+  facultyReviewedBy?: string;
+  facultyReviewedByRole?: 'ADMIN' | 'CLINICAL_INSTRUCTOR';
+  facultyReviewedAt?: string;
+  facultyNotes?: string;
 };
 
 export type DosimetryReading = {
@@ -586,6 +693,12 @@ export type CompetencyLog = {
   proctorAttestTime: string;
   adminNotes: string;
   isNewNotification: boolean;
+  clinicalCaseId?: string;
+  creditBucket?: ExamCreditBucket;
+  supervisionMode?: 'Direct Supervision' | 'Indirect Supervision';
+  physicalCoPresenceAttested?: boolean;
+  arrtStandardVersion?: ArrtStandardVersion;
+  practiceOverrideId?: string;
 };
 
 export type StudentAssessment = {
@@ -621,9 +734,13 @@ export type StudentStats = {
   electiveImgCount: number;
   headElectives: number;
   verifiedFluoro: number;
+  verifiedCArm?: number;
   simCount: number;
   repeatCount: number;
   repeatRatePercent: number;
+  arrtStandardVersion?: ArrtStandardVersion;
+  mandatoryTarget?: number;
+  electiveTarget?: number;
 };
 
 export type SiteAnalytic = ClinicalSite & {

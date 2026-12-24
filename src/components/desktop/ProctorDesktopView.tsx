@@ -24,8 +24,11 @@ import {
   CustomClinicalForm,
   CustomFormSubmission,
   DemoUser,
+  DidacticCourseMapping,
   IncidentCategory,
   MakeUpShiftRequest,
+  PracticeCaseEntry,
+  PracticeGateOverride,
   ProctorInAppNotification,
   ProctorProfile,
   ProctorReviewState,
@@ -33,12 +36,15 @@ import {
   ScheduleEvent,
   ShiftAttendanceRecord,
   StudentAssessment,
+  StudentCredentialRecord,
   StudentProfile,
   StudentSelfEvaluation,
 } from '../../types';
+import { AdminLabReadinessCard } from '../AdminLabReadinessCard';
 import { IncidentReportModal } from '../ClinicalIncidentPanel';
 import { CollapsibleSubsection } from '../CollapsibleSubsection';
 import { AssignedCustomFormsPanel } from '../CustomFormsBuilderPanel';
+import { FacultyCredentialReviewPanel } from '../FacultyCredentialReviewPanel';
 import {
   LikertEvaluationRubric,
   LikertScoreBreakdown,
@@ -113,6 +119,26 @@ interface ProctorDesktopViewProps {
     immediateActionTaken: string;
     description: string;
   }) => void;
+  practiceCases?: PracticeCaseEntry[];
+  onVerifyPracticeCase?: (practiceCaseId: string) => void;
+  labClearedRegions?: Record<string, boolean>;
+  cohortLabOverrides?: Record<string, Record<string, boolean>>;
+  studentLabOverrides?: Record<string, Record<string, boolean>>;
+  didacticCourses?: DidacticCourseMapping[];
+  practiceGateOverrides?: PracticeGateOverride[];
+  onToggleLabRegion?: (region: string, studentId?: string, cohortName?: string) => void;
+  onToggleDidacticCourse?: (courseId: string, studentId?: string, cohortName?: string) => void;
+  onResetCohortLabOverrides?: (cohortName: string) => void;
+  onResetStudentLabOverrides?: (studentId: string) => void;
+  onCreatePracticeOverride?: (payload: {
+    studentId: string;
+    procedureId: string;
+    reason: string;
+  }) => void;
+  studentCredentials?: StudentCredentialRecord[];
+  aiPreScreeningEnabled?: boolean;
+  onCredentialUpdated?: (updated: StudentCredentialRecord) => void;
+  onNotify?: (msg: string, type?: 'success' | 'error') => void;
 }
 
 export const ProctorDesktopView: React.FC<ProctorDesktopViewProps> = ({
@@ -158,7 +184,31 @@ export const ProctorDesktopView: React.FC<ProctorDesktopViewProps> = ({
   customFormSubmissions = [],
   onSubmitCustomForm,
   onSubmitIncident,
+  practiceCases = [],
+  onVerifyPracticeCase,
+  labClearedRegions = {},
+  cohortLabOverrides = {},
+  studentLabOverrides = {},
+  didacticCourses = [],
+  practiceGateOverrides = [],
+  onToggleLabRegion,
+  onToggleDidacticCourse,
+  onResetCohortLabOverrides,
+  onResetStudentLabOverrides,
+  onCreatePracticeOverride,
+  studentCredentials = [],
+  aiPreScreeningEnabled = true,
+  onCredentialUpdated,
+  onNotify,
 }) => {
+  const isClinicalInstructorFaculty = currentUser.clinicalRole === 'CLINICAL_INSTRUCTOR';
+  const pendingPracticeCases = useMemo(
+    () =>
+      practiceCases.filter(
+        (c) => !(c.verified === true || c.verificationStatus === 'Verified')
+      ),
+    [practiceCases]
+  );
   const [compStudentFilter, setCompStudentFilter] = useState<string>('ALL');
   const [compSiteFilter, setCompSiteFilter] = useState<string>('ALL');
   const [localExpandedEval, setLocalExpandedEval] = useState(false);
@@ -818,6 +868,88 @@ export const ProctorDesktopView: React.FC<ProctorDesktopViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Pending Student Practice Case Verification Queue (Unlocks 3 Mandatory / 2 Elective Gate) */}
+          {onVerifyPracticeCase && (
+            <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#071c46]/90 border border-teal-200 dark:border-teal-500/30 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                    <span>
+                      Verify Student Practice Cases ({pendingPracticeCases.length} Pending)
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Students must accumulate 3 verified practice cases for Mandatory exams and 2 for
+                    Elective exams before requesting a competency sign-off.
+                  </p>
+                </div>
+              </div>
+              {pendingPracticeCases.length === 0 ? (
+                <div className="text-xs text-slate-500 dark:text-slate-400 italic">
+                  All logged student practice cases have been verified.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {pendingPracticeCases.slice(0, 12).map((pc) => (
+                    <div
+                      key={pc.id}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-[#041434] border border-slate-200 dark:border-sky-500/20 flex items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-extrabold text-slate-900 dark:text-white truncate">
+                          {pc.studentName} · {pc.examPerformed}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {pc.date} · {pc.siteName} · {pc.studentRole}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onVerifyPracticeCase(pc.id)}
+                        className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-extrabold shrink-0 cursor-pointer"
+                      >
+                        Verify Case
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Faculty Controls Strictly for Clinical Instructors (Anatomy Approvals + Credential Review Lock) */}
+          {isClinicalInstructorFaculty && (
+            <div className="space-y-4">
+              {onToggleLabRegion && (
+                <AdminLabReadinessCard
+                  variant="desktop"
+                  labClearedRegions={labClearedRegions}
+                  students={students}
+                  cohortLabOverrides={cohortLabOverrides}
+                  studentLabOverrides={studentLabOverrides}
+                  didacticCourses={didacticCourses}
+                  practiceCases={practiceCases}
+                  practiceGateOverrides={practiceGateOverrides}
+                  canIssuePracticeOverride={true}
+                  onToggleLabRegion={onToggleLabRegion}
+                  onToggleDidacticCourse={onToggleDidacticCourse}
+                  onResetCohortLabOverrides={onResetCohortLabOverrides}
+                  onResetStudentLabOverrides={onResetStudentLabOverrides}
+                  onCreatePracticeOverride={onCreatePracticeOverride}
+                />
+              )}
+              {onCredentialUpdated && (
+                <FacultyCredentialReviewPanel
+                  credentials={studentCredentials}
+                  aiPreScreeningEnabled={aiPreScreeningEnabled}
+                  onCredentialUpdated={onCredentialUpdated}
+                  onNotify={onNotify}
+                />
+              )}
+            </div>
+          )}
 
           {/* MORE DETAILS — ONLY UNDER COMPS: Student Search & Weekly 5-Point Likert Evaluation */}
           <div className="space-y-2.5 pt-1">

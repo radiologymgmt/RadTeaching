@@ -38,22 +38,43 @@ service firebase.storage {
         && request.resource.size <= 26214400; // 25 MB max
     }
 
-    // Clinical Vault: BLS/ACLS cards, immunization PDFs, site protocols, de-identified images
+    // Legacy shared docs / clinical vault paths (admin-managed shared handbooks)
     match /clinical-vault/{uid}/{fileName} {
       allow read: if isVerified() && (
         request.auth.uid == uid || isBootstrappedAdmin()
       );
 
-      allow create, update: if isVerified()
+      allow create: if isVerified()
         && (request.auth.uid == uid || isBootstrappedAdmin())
         && fileName.size() >= 1
         && fileName.size() <= 240
         && isAllowedMimeType()
         && isWithinSizeLimit();
 
-      allow delete: if isVerified() && (
+      // Write-once immutability for clients: no client overwrites or deletes.
+      // Legitimate unapproved deletes are handled atomically by the authenticated Cloud Run Admin SDK API.
+      allow update, delete: if false;
+    }
+
+    // Student Compliance Credentials Vault: write-once per unique credId.
+    // All reads/uploads/AI reviews/atomic unapproved deletes are mediated by the authenticated
+    // Cloud Run server (Firebase Admin SDK) so approved documents can NEVER be modified or deleted by clients.
+    match /clinical-vault/{uid}/{credId}/{fileName} {
+      allow read: if isVerified() && (
         request.auth.uid == uid || isBootstrappedAdmin()
       );
+
+      allow create: if isVerified()
+        && (request.auth.uid == uid || isBootstrappedAdmin())
+        && credId.size() >= 4
+        && credId.size() <= 80
+        && fileName.size() >= 1
+        && fileName.size() <= 240
+        && isAllowedMimeType()
+        && isWithinSizeLimit();
+
+      // Strict write-once immutability: clients can NEVER overwrite or delete stored credential files.
+      allow update, delete: if false;
     }
   }
 }

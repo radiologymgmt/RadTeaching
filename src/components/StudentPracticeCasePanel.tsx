@@ -12,6 +12,7 @@ interface StudentPracticeCasePanelProps {
   cases: PracticeCaseEntry[];
   clinicalSites?: ClinicalSite[];
   onAddPracticeCase: (payload: {
+    procedureId?: string;
     examPerformed: string;
     region: string;
     siteName: string;
@@ -65,6 +66,7 @@ export const StudentPracticeCasePanel: React.FC<StudentPracticeCasePanelProps> =
     const matchedExam = RADIOLOGY_EXAMS.find((ex) => ex.name === examPerformed);
     const site = clinicalSites.find((s) => s.id === siteId) || clinicalSites[0];
     onAddPracticeCase({
+      procedureId: matchedExam?.id,
       examPerformed: examPerformed.trim(),
       region: matchedExam?.region || 'General Radiography',
       siteName: site.name,
@@ -292,13 +294,26 @@ export const StudentPracticeCasePanel: React.FC<StudentPracticeCasePanelProps> =
                         {entry.examPerformed}
                       </h3>
                     </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-md border text-[11px] font-bold ${roleColor(
-                        entry.studentRole
-                      )}`}
-                    >
-                      {entry.studentRole}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`px-2.5 py-1 rounded-md border text-[11px] font-bold ${
+                          entry.verified || entry.verificationStatus === 'Verified'
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/40'
+                            : 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-500/40'
+                        }`}
+                      >
+                        {entry.verified || entry.verificationStatus === 'Verified'
+                          ? `Verified${entry.verifiedBy ? ` · ${entry.verifiedBy}` : ''}`
+                          : 'Pending Verification'}
+                      </span>
+                      <span
+                        className={`px-2.5 py-1 rounded-md border text-[11px] font-bold ${roleColor(
+                          entry.studentRole
+                        )}`}
+                      >
+                        {entry.studentRole}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">

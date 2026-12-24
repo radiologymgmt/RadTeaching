@@ -25,6 +25,7 @@ import {
 import { formatDisplayLogin, TEST_LOGIN_DOMAIN } from '../lib/firebase';
 import {
   AdminUserProfile,
+  ArrtStandardVersion,
   ClinicalInstructorProfile,
   ClinicalSite,
   CoveringTechnologist,
@@ -33,6 +34,10 @@ import {
   Weekday,
 } from '../types';
 import { ALL_WEEKDAYS } from '../utils/geofence';
+import {
+  formatStructuredFullName,
+  resolveStructuredName,
+} from '../utils/userNames';
 
 export type UserCreationCategory =
   | 'student'
@@ -44,6 +49,9 @@ export type UserCreationCategory =
 export interface CreateStudentFullPayload {
   id?: string;
   name: string;
+  firstName: string;
+  middleName?: string;
+  lastName: string;
   email: string;
   loginUsername?: string;
   initialPassword?: string;
@@ -51,6 +59,7 @@ export interface CreateStudentFullPayload {
   phone: string;
   address: string;
   cohort: string;
+  arrtStandardVersion: ArrtStandardVersion;
   standing: StudentProfile['standing'];
   pendingAssignment: boolean;
   assignedSiteId: string;
@@ -66,6 +75,9 @@ export interface CreateStudentFullPayload {
 export interface CreateProctorFullPayload {
   id?: string;
   name: string;
+  firstName: string;
+  middleName?: string;
+  lastName: string;
   email: string;
   loginUsername?: string;
   initialPassword?: string;
@@ -80,6 +92,9 @@ export interface CreateProctorFullPayload {
 export interface CreateAdminUserPayload {
   id?: string;
   name: string;
+  firstName: string;
+  middleName?: string;
+  lastName: string;
   email: string;
   loginUsername?: string;
   initialPassword?: string;
@@ -91,6 +106,9 @@ export interface CreateAdminUserPayload {
 export interface CreateClinicalInstructorPayload {
   id?: string;
   name: string;
+  firstName: string;
+  middleName?: string;
+  lastName: string;
   email: string;
   loginUsername?: string;
   initialPassword?: string;
@@ -103,6 +121,9 @@ export interface CreateClinicalInstructorPayload {
 export interface CreateSiteStaffTechPayload {
   id?: string;
   name: string;
+  firstName: string;
+  middleName?: string;
+  lastName: string;
   email: string;
   loginUsername?: string;
   initialPassword?: string;
@@ -180,12 +201,15 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
   const [showInitialPassword, setShowInitialPassword] = useState(false);
 
   // --- Student Form ---
-  const [stuName, setStuName] = useState('');
+  const [stuFirstName, setStuFirstName] = useState('');
+  const [stuMiddleName, setStuMiddleName] = useState('');
+  const [stuLastName, setStuLastName] = useState('');
   const [stuEmail, setStuEmail] = useState('');
   const [stuIsNumber, setStuIsNumber] = useState('');
   const [stuPhone, setStuPhone] = useState('');
   const [stuAddress, setStuAddress] = useState('');
   const [stuCohort, setStuCohort] = useState(COHORT_OPTIONS[0]);
+  const [stuStandardVersion, setStuStandardVersion] = useState<ArrtStandardVersion>('2027');
   const [stuStanding, setStuStanding] = useState<StudentProfile['standing']>('On Track');
   const [stuPendingAssignment, setStuPendingAssignment] = useState(false);
   const [stuSiteId, setStuSiteId] = useState(assignableSites[0]?.id || '');
@@ -204,7 +228,9 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
   const [stuEndDate, setStuEndDate] = useState(defaultEndIso);
 
   // --- Proctor Form ---
-  const [prcName, setPrcName] = useState('');
+  const [prcFirstName, setPrcFirstName] = useState('');
+  const [prcMiddleName, setPrcMiddleName] = useState('');
+  const [prcLastName, setPrcLastName] = useState('');
   const [prcEmail, setPrcEmail] = useState('');
   const [prcPhone, setPrcPhone] = useState('');
   const [prcTitle, setPrcTitle] = useState('Clinical Preceptor · R.T.(R)');
@@ -217,14 +243,18 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
   const [prcShift, setPrcShift] = useState('Day Shift (07:00–15:30)');
 
   // --- Admin Form ---
-  const [admName, setAdmName] = useState('');
+  const [admFirstName, setAdmFirstName] = useState('');
+  const [admMiddleName, setAdmMiddleName] = useState('');
+  const [admLastName, setAdmLastName] = useState('');
   const [admEmail, setAdmEmail] = useState('');
   const [admPhone, setAdmPhone] = useState('');
   const [admTitle, setAdmTitle] = useState('Program Director');
   const [admDept, setAdmDept] = useState('Radiologic Technology Program');
 
   // --- Clinical Instructor / Professor Form ---
-  const [insName, setInsName] = useState('');
+  const [insFirstName, setInsFirstName] = useState('');
+  const [insMiddleName, setInsMiddleName] = useState('');
+  const [insLastName, setInsLastName] = useState('');
   const [insEmail, setInsEmail] = useState('');
   const [insPhone, setInsPhone] = useState('');
   const [insTitle, setInsTitle] = useState('Clinical Instructor / Professor');
@@ -232,7 +262,9 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
   const [insCohorts, setInsCohorts] = useState<string[]>([COHORT_OPTIONS[0]]);
 
   // --- Site Staff Tech Form ---
-  const [techName, setTechName] = useState('');
+  const [techFirstName, setTechFirstName] = useState('');
+  const [techMiddleName, setTechMiddleName] = useState('');
+  const [techLastName, setTechLastName] = useState('');
   const [techEmail, setTechEmail] = useState('');
   const [techPhone, setTechPhone] = useState('');
   const [techCredentials, setTechCredentials] = useState('R.T.(R)');
@@ -246,19 +278,24 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
     setLoginUsername('');
     setInitialPassword('');
     setShowInitialPassword(false);
-    setStuName('');
+    setStuFirstName('');
+    setStuMiddleName('');
+    setStuLastName('');
     setStuEmail('');
     setStuIsNumber('');
     setStuPhone('');
     setStuAddress('');
     setStuCohort(COHORT_OPTIONS[0]);
+    setStuStandardVersion('2027');
     setStuStanding('On Track');
     setStuPendingAssignment(false);
     setStuSiteId(assignableSites[0]?.id || '');
     setStuProctorId(proctors[0]?.id || '');
     setStuCreateRotation(true);
 
-    setPrcName('');
+    setPrcFirstName('');
+    setPrcMiddleName('');
+    setPrcLastName('');
     setPrcEmail('');
     setPrcPhone('');
     setPrcTitle('Clinical Preceptor · R.T.(R)');
@@ -266,20 +303,26 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
     setPrcSiteIds(assignableSites[0]?.id ? [assignableSites[0].id] : []);
     setPrcShift('Day Shift (07:00–15:30)');
 
-    setAdmName('');
+    setAdmFirstName('');
+    setAdmMiddleName('');
+    setAdmLastName('');
     setAdmEmail('');
     setAdmPhone('');
     setAdmTitle('Program Director');
     setAdmDept('Radiologic Technology Program');
 
-    setInsName('');
+    setInsFirstName('');
+    setInsMiddleName('');
+    setInsLastName('');
     setInsEmail('');
     setInsPhone('');
     setInsTitle('Clinical Instructor / Professor');
     setInsDept('Radiologic Sciences Faculty');
     setInsCohorts([COHORT_OPTIONS[0]]);
 
-    setTechName('');
+    setTechFirstName('');
+    setTechMiddleName('');
+    setTechLastName('');
     setTechEmail('');
     setTechPhone('');
     setTechCredentials('R.T.(R)');
@@ -306,7 +349,10 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
     setCategory('student');
     setEditingId(s.id);
     const creds = extractEditableEmailAndUsername(s.email, s.loginUsername);
-    setStuName(s.name);
+    const parts = resolveStructuredName(s);
+    setStuFirstName(parts.firstName);
+    setStuMiddleName(parts.middleName || '');
+    setStuLastName(parts.lastName);
     setStuEmail(creds.email);
     setLoginUsername(creds.username);
     setInitialPassword('');
@@ -314,6 +360,7 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
     setStuPhone(s.phone || '');
     setStuAddress(s.address || '');
     setStuCohort(s.cohort);
+    setStuStandardVersion(s.arrtStandardVersion || '2027');
     setStuStanding(s.standing);
     const pending = Boolean(s.pendingAssignment || s.assignedSiteId === 'SITE-UNASSIGNED');
     setStuPendingAssignment(pending);
@@ -327,7 +374,10 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
     setCategory('proctor');
     setEditingId(p.id);
     const creds = extractEditableEmailAndUsername(p.email, p.loginUsername);
-    setPrcName(p.name);
+    const parts = resolveStructuredName(p);
+    setPrcFirstName(parts.firstName);
+    setPrcMiddleName(parts.middleName || '');
+    setPrcLastName(parts.lastName);
     setPrcEmail(creds.email);
     setLoginUsername(creds.username);
     setInitialPassword('');
@@ -351,7 +401,10 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
     setCategory('admin');
     setEditingId(a.id);
     const creds = extractEditableEmailAndUsername(a.email, a.loginUsername);
-    setAdmName(a.name);
+    const parts = resolveStructuredName(a);
+    setAdmFirstName(parts.firstName);
+    setAdmMiddleName(parts.middleName || '');
+    setAdmLastName(parts.lastName);
     setAdmEmail(creds.email);
     setLoginUsername(creds.username);
     setInitialPassword('');
@@ -365,7 +418,10 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
     setCategory('instructor');
     setEditingId(ins.id);
     const creds = extractEditableEmailAndUsername(ins.email, ins.loginUsername);
-    setInsName(ins.name);
+    const parts = resolveStructuredName(ins);
+    setInsFirstName(parts.firstName);
+    setInsMiddleName(parts.middleName || '');
+    setInsLastName(parts.lastName);
     setInsEmail(creds.email);
     setLoginUsername(creds.username);
     setInitialPassword('');
@@ -380,7 +436,10 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
     setCategory('staff-tech');
     setEditingId(t.id);
     const creds = extractEditableEmailAndUsername(t.email, t.loginUsername);
-    setTechName(t.name);
+    const parts = resolveStructuredName(t);
+    setTechFirstName(parts.firstName);
+    setTechMiddleName(parts.middleName || '');
+    setTechLastName(parts.lastName);
     setTechEmail(creds.email);
     setLoginUsername(creds.username);
     setInitialPassword('');
@@ -415,9 +474,17 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
 
   const handleStudentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stuName.trim()) return;
+    if (!stuFirstName.trim() || !stuLastName.trim()) return;
+    const fullName = formatStructuredFullName({
+      firstName: stuFirstName,
+      middleName: stuMiddleName,
+      lastName: stuLastName,
+    });
     const basePayload: CreateStudentFullPayload = {
-      name: stuName.trim(),
+      name: fullName,
+      firstName: stuFirstName.trim(),
+      middleName: stuMiddleName.trim() || undefined,
+      lastName: stuLastName.trim(),
       email: stuEmail.trim(),
       loginUsername: loginUsername.trim() || undefined,
       initialPassword: initialPassword.trim() || undefined,
@@ -425,6 +492,7 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
       phone: stuPhone.trim(),
       address: stuAddress.trim(),
       cohort: stuCohort.trim() || COHORT_OPTIONS[0],
+      arrtStandardVersion: stuStandardVersion,
       standing: stuStanding,
       pendingAssignment: stuPendingAssignment,
       assignedSiteId: stuPendingAssignment ? 'SITE-UNASSIGNED' : stuSiteId || assignableSites[0]?.id || '',
@@ -446,11 +514,19 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
 
   const handleProctorSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prcName.trim()) return;
+    if (!prcFirstName.trim() || !prcLastName.trim()) return;
+    const fullName = formatStructuredFullName({
+      firstName: prcFirstName,
+      middleName: prcMiddleName,
+      lastName: prcLastName,
+    });
     const chosenSites =
       prcSiteIds.length > 0 ? prcSiteIds : assignableSites[0]?.id ? [assignableSites[0].id] : [];
     const basePayload: CreateProctorFullPayload = {
-      name: prcName.trim(),
+      name: fullName,
+      firstName: prcFirstName.trim(),
+      middleName: prcMiddleName.trim() || undefined,
+      lastName: prcLastName.trim(),
       email: prcEmail.trim(),
       loginUsername: loginUsername.trim() || undefined,
       initialPassword: initialPassword.trim() || undefined,
@@ -471,9 +547,17 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
 
   const handleAdminSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!admName.trim()) return;
+    if (!admFirstName.trim() || !admLastName.trim()) return;
+    const fullName = formatStructuredFullName({
+      firstName: admFirstName,
+      middleName: admMiddleName,
+      lastName: admLastName,
+    });
     const basePayload: CreateAdminUserPayload = {
-      name: admName.trim(),
+      name: fullName,
+      firstName: admFirstName.trim(),
+      middleName: admMiddleName.trim() || undefined,
+      lastName: admLastName.trim(),
       email: admEmail.trim(),
       loginUsername: loginUsername.trim() || undefined,
       initialPassword: initialPassword.trim() || undefined,
@@ -491,9 +575,17 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
 
   const handleInstructorSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!insName.trim()) return;
+    if (!insFirstName.trim() || !insLastName.trim()) return;
+    const fullName = formatStructuredFullName({
+      firstName: insFirstName,
+      middleName: insMiddleName,
+      lastName: insLastName,
+    });
     const basePayload: CreateClinicalInstructorPayload = {
-      name: insName.trim(),
+      name: fullName,
+      firstName: insFirstName.trim(),
+      middleName: insMiddleName.trim() || undefined,
+      lastName: insLastName.trim(),
       email: insEmail.trim(),
       loginUsername: loginUsername.trim() || undefined,
       initialPassword: initialPassword.trim() || undefined,
@@ -512,11 +604,19 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
 
   const handleStaffTechSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!techName.trim()) return;
+    if (!techFirstName.trim() || !techLastName.trim()) return;
+    const fullName = formatStructuredFullName({
+      firstName: techFirstName,
+      middleName: techMiddleName,
+      lastName: techLastName,
+    });
     const chosenSites =
       techSiteIds.length > 0 ? techSiteIds : assignableSites[0]?.id ? [assignableSites[0].id] : [];
     const basePayload: CreateSiteStaffTechPayload = {
-      name: techName.trim(),
+      name: fullName,
+      firstName: techFirstName.trim(),
+      middleName: techMiddleName.trim() || undefined,
+      lastName: techLastName.trim(),
       email: techEmail.trim(),
       loginUsername: loginUsername.trim() || undefined,
       initialPassword: initialPassword.trim() || undefined,
@@ -819,13 +919,36 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
-                <label className={labelClass}>Full Name *</label>
+                <label className={labelClass}>First Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Nick Hopkins"
-                  value={stuName}
-                  onChange={(e) => setStuName(e.target.value)}
+                  placeholder="e.g. Nick"
+                  value={stuFirstName}
+                  onChange={(e) => setStuFirstName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Middle Name (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. A."
+                  value={stuMiddleName}
+                  onChange={(e) => setStuMiddleName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Last Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Hopkins"
+                  value={stuLastName}
+                  onChange={(e) => setStuLastName(e.target.value)}
                   className={inputClass}
                 />
               </div>
@@ -863,7 +986,7 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 lg:col-span-3">
                 <label className={labelClass}>Home Street Address (Optional)</label>
                 <input
                   type="text"
@@ -888,6 +1011,18 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
                     <option key={c} value={c} />
                   ))}
                 </datalist>
+              </div>
+
+              <div>
+                <label className={labelClass}>ARRT Competency Standard *</label>
+                <select
+                  value={stuStandardVersion}
+                  onChange={(e) => setStuStandardVersion(e.target.value as ArrtStandardVersion)}
+                  className={inputClass}
+                >
+                  <option value="2027">2027 Standard (35 Mandatory / 17 Elective = 52)</option>
+                  <option value="2022">2022 Standard (36 Mandatory / 15 Elective = 51)</option>
+                </select>
               </div>
 
               <div>
@@ -1041,7 +1176,14 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
               </div>
             )}
 
-            {renderDirectLoginFields(stuEmail, stuName)}
+            {renderDirectLoginFields(
+              stuEmail,
+              formatStructuredFullName({
+                firstName: stuFirstName,
+                middleName: stuMiddleName,
+                lastName: stuLastName,
+              })
+            )}
 
             <div className="flex justify-end gap-2">
               {editingId && (
@@ -1139,13 +1281,34 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
-                <label className={labelClass}>Full Name *</label>
+                <label className={labelClass}>First Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Elena Rostova, R.T.(R)"
-                  value={prcName}
-                  onChange={(e) => setPrcName(e.target.value)}
+                  placeholder="e.g. Elena"
+                  value={prcFirstName}
+                  onChange={(e) => setPrcFirstName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Middle Name (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. M."
+                  value={prcMiddleName}
+                  onChange={(e) => setPrcMiddleName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Last Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Rostova"
+                  value={prcLastName}
+                  onChange={(e) => setPrcLastName(e.target.value)}
                   className={inputClass}
                 />
               </div>
@@ -1179,7 +1342,7 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
                   className={inputClass}
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 lg:col-span-3">
                 <label className={labelClass}>Standard Shift</label>
                 <input
                   type="text"
@@ -1218,7 +1381,14 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
               </div>
             </div>
 
-            {renderDirectLoginFields(prcEmail, prcName)}
+            {renderDirectLoginFields(
+              prcEmail,
+              formatStructuredFullName({
+                firstName: prcFirstName,
+                middleName: prcMiddleName,
+                lastName: prcLastName,
+              })
+            )}
 
             <div className="flex justify-end gap-2">
               {editingId && (
@@ -1265,13 +1435,34 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
-                <label className={labelClass}>Full Name *</label>
+                <label className={labelClass}>First Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Dr. Marcus Vance"
-                  value={admName}
-                  onChange={(e) => setAdmName(e.target.value)}
+                  placeholder="e.g. Marcus"
+                  value={admFirstName}
+                  onChange={(e) => setAdmFirstName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Middle Name (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. R."
+                  value={admMiddleName}
+                  onChange={(e) => setAdmMiddleName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Last Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Vance"
+                  value={admLastName}
+                  onChange={(e) => setAdmLastName(e.target.value)}
                   className={inputClass}
                 />
               </div>
@@ -1305,7 +1496,7 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
                   className={inputClass}
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 lg:col-span-3">
                 <label className={labelClass}>Department / Organization Unit</label>
                 <input
                   type="text"
@@ -1315,7 +1506,14 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
                 />
               </div>
             </div>
-            {renderDirectLoginFields(admEmail, admName)}
+            {renderDirectLoginFields(
+              admEmail,
+              formatStructuredFullName({
+                firstName: admFirstName,
+                middleName: admMiddleName,
+                lastName: admLastName,
+              })
+            )}
             <div className="flex justify-end gap-2">
               {editingId && (
                 <button
@@ -1368,13 +1566,34 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
-                <label className={labelClass}>Full Name *</label>
+                <label className={labelClass}>First Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Prof. Sarah Jenkins, M.S., R.T.(R)"
-                  value={insName}
-                  onChange={(e) => setInsName(e.target.value)}
+                  placeholder="e.g. Sarah"
+                  value={insFirstName}
+                  onChange={(e) => setInsFirstName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Middle Name (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. L."
+                  value={insMiddleName}
+                  onChange={(e) => setInsMiddleName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Last Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Jenkins"
+                  value={insLastName}
+                  onChange={(e) => setInsLastName(e.target.value)}
                   className={inputClass}
                 />
               </div>
@@ -1408,7 +1627,7 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
                   className={inputClass}
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 lg:col-span-3">
                 <label className={labelClass}>Department / Course Focus</label>
                 <input
                   type="text"
@@ -1443,7 +1662,14 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
               </div>
             </div>
 
-            {renderDirectLoginFields(insEmail, insName)}
+            {renderDirectLoginFields(
+              insEmail,
+              formatStructuredFullName({
+                firstName: insFirstName,
+                middleName: insMiddleName,
+                lastName: insLastName,
+              })
+            )}
 
             <div className="flex justify-end gap-2">
               {editingId && (
@@ -1499,13 +1725,34 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
-                <label className={labelClass}>Full Name *</label>
+                <label className={labelClass}>First Name *</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Jordan Alvarez"
-                  value={techName}
-                  onChange={(e) => setTechName(e.target.value)}
+                  placeholder="e.g. Jordan"
+                  value={techFirstName}
+                  onChange={(e) => setTechFirstName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Middle Name (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. T."
+                  value={techMiddleName}
+                  onChange={(e) => setTechMiddleName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Last Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Alvarez"
+                  value={techLastName}
+                  onChange={(e) => setTechLastName(e.target.value)}
                   className={inputClass}
                 />
               </div>
@@ -1530,7 +1777,7 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
                 />
               </div>
               <div>
-                <label className={labelClass}>Email Address</label>
+                <label className={labelClass}>Email Address (Optional)</label>
                 <input
                   type="email"
                   placeholder="tech@hospital.org"
@@ -1579,7 +1826,14 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
               </div>
             </div>
 
-            {renderDirectLoginFields(techEmail, techName)}
+            {renderDirectLoginFields(
+              techEmail,
+              formatStructuredFullName({
+                firstName: techFirstName,
+                middleName: techMiddleName,
+                lastName: techLastName,
+              })
+            )}
 
             <div className="flex justify-end gap-2">
               {editingId && (
@@ -1761,6 +2015,9 @@ export const AdminUserCreationPanel: React.FC<AdminUserCreationPanelProps> = ({
                     </span>
                     <span className="text-[10px] text-slate-500 dark:text-slate-400">
                       {s.cohort}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-200 text-[10px] font-bold">
+                      ARRT {s.arrtStandardVersion || '2027'}
                     </span>
                   </div>
                   {renderCardActions('student', s.id, s.archived, () => startEditStudent(s))}
