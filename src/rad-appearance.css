@@ -1,0 +1,75 @@
+﻿/* Unified RadManagement Appearance System (Dark Navy, Reading Room, Light Slate-Blue) */
+:root {
+  --rm-accent-primary: #1CA3B8;
+  --rm-accent-glow: #2BD9E8;
+  --color-rm-cyan: var(--rm-accent-primary);
+  --color-rm-glow: var(--rm-accent-glow);
+}
+
+html.rad-theme-dark body,
+body.rad-theme-dark {
+  background-color: var(--rh-custom-bg, #0b162e) !important;
+  background-image:
+    radial-gradient(circle at 62% 28%, rgba(44, 82, 160, 0.36) 0%, transparent 52%),
+    radial-gradient(circle at 18% 12%, rgba(28, 163, 184, 0.16) 0%, transparent 45%),
+    radial-gradient(circle at 86% 85%, rgba(30, 64, 138, 0.28) 0%, transparent 50%),
+    linear-gradient(145deg, #0b162e 0%, #102042 48%, #0a152c 100%) !important;
+  background-attachment: fixed !important;
+  color: var(--rh-custom-text, #e2e8f0);
+}
+
+html.rad-theme-reading body,
+body.rad-theme-reading {
+  background-color: var(--rh-custom-bg, #06090f) !important;
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(30, 41, 59, 0.22) 0%, transparent 55%),
+    linear-gradient(180deg, #070a10 0%, #05080d 100%) !important;
+  background-attachment: fixed !important;
+  color: var(--rh-custom-text, #cbd5e1);
+}
+
+html.rad-theme-light body,
+body.rad-theme-light {
+  background-color: var(--rh-custom-bg, #f3f6fb) !important;
+  background-image:
+    radial-gradient(circle at 60% 25%, rgba(219, 234, 254, 0.55) 0%, transparent 52%),
+    radial-gradient(circle at 16% 14%, rgba(207, 250, 254, 0.4) 0%, transparent 45%),
+    radial-gradient(circle at 85% 84%, rgba(226, 232, 240, 0.6) 0%, transparent 50%),
+    linear-gradient(145deg, #f4f7fc 0%, #edf2fa 48%, #f8fafc 100%) !important;
+  background-attachment: fixed !important;
+  color: var(--rh-custom-text, #0f172a);
+}
+
+/* Keep inner app wrappers transparent so the gradient background shines through */
+body.rad-theme-dark #root > div,
+body.rad-theme-reading #root > div,
+body.rad-theme-light #root > div,
+body.rad-theme-dark #root > main,
+body.rad-theme-reading #root > main,
+body.rad-theme-light #root > main {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+body.has-custom-bg {
+  background-image: none !important;
+  background-color: var(--rh-custom-bg) !important;
+}
+
+body.has-custom-text,
+body.has-custom-text h1,
+body.has-custom-text h2,
+body.has-custom-text h3 {
+  color: var(--rh-custom-text) !important;
+}
+
+body.has-custom-secondary p,
+body.has-custom-secondary small {
+  color: var(--rh-custom-secondary) !important;
+}
+
+@media print {
+  .rad-appearance-widget {
+    display: none !important;
+  }
+}

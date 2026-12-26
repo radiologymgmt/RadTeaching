@@ -1,3 +1,5 @@
+﻿import { RadAppearanceWidget } from './components/RadAppearanceWidget';
+import './rad-appearance.css';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
@@ -25,5 +27,7 @@ function RootRouter() {
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <RootRouter />
+    <RadAppearanceWidget />
   </ErrorBoundary>
 );
+
